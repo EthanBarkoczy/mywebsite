@@ -195,7 +195,7 @@ footer img {
 
 /* this adds a background when someone tabs and a link recieves focus */
 .site-nav a:focus {
-    background-color: #af7b3c;
+    border: 1px solid #F4F0E7;
     text-decoration: none;
 }
 
