@@ -21,6 +21,25 @@ footer a{
 
 }
 
+.minilogo {
+
+
+}
+
+.nav-container {
+    display:inline-block;
+    position: fixed;
+    background-color: #F4F0E7;
+    width: 100%;
+    text-align: left;
+    left: 0;
+    top: 0;
+
+}
+
+.nav-container img{
+    width: 100px;
+}
 header {
     border-bottom: 1px solid #3F3B36;
 }
@@ -31,6 +50,7 @@ header {
     width: 90%;
     max-width: 700px;
     height: auto;
+    margin-top: 3rem;
 }
 
 .site-nav {
@@ -44,7 +64,7 @@ header {
     margin: 0 4px;
 }
 .site-nav a {
-    color: #F4F0E7;
+    color: #111319;
     display: inline-block;
     padding: 10px;
     text-decoration: none;
