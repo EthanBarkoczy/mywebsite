@@ -4,32 +4,38 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="style.css">
+    <script src="navigation.js" defer></script>
     <title>Cortelis Studio | Contact</title>
 </head>
 <body>
-    <header>
-        <div id="top">
+    <header id="top">
+        <div class="nav-bar">
             <div class="nav-container">
-                <img src="images/logo.png" alt="Cortelis Studio logo" class="minilogo">
-                <nav>
+                <a class="site-brand" href="index.html">
+                    <img src="images/cortelis-mark.webp" alt="" width="36" height="36">
+                    <span>Cortelis Studio</span>
+                </a>
+                <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" hidden>Menu</button>
+                <nav id="primary-nav" aria-label="Main navigation">
                     <ul class="site-nav">
                         <li><a href="index.html">Home</a></li>
                         <li><a href="portfolio.html">Portfolio</a></li>
                         <li><a href="services.html">Services</a></li>
-                        <li><a href="contact.html">Contact</a></li>
+                        <li><a href="contact.html" aria-current="page">Contact</a></li>
                     </ul>
                 </nav>
             </div>
-            <img class="logo" src="images/Cortelis Studio.png" alt="Cortelis Studio">
+        </div>
+        <div class="hero landscape-hero">
+            <div class="hero-copy">
+                <p class="eyebrow">Contact</p>
+                <h1>Get in touch</h1>
+                <p>Have a question or want to discuss your project? Reach out to me!</p>
+            </div>
         </div>
     </header>
 
     <main id="main-contact">
-        <section class="hero">
-            <p class="eyebrow">Contact</p>
-            <h1>Get in touch</h1>
-            <p>Have a question or want to discuss your project? Reach out to me!</p>
-        </section>
         <section id="contact-section" class="content-section" aria-label="Contact methods">
             <div class="contact-box">
                 <h2>Email</h2>
