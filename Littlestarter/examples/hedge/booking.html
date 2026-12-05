@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Request an appointment | Hedge Company Concept</title><link rel="stylesheet" href="hedge.css"><link rel="stylesheet" href="appointments.css"></head>
+<body data-page="booking">
+<a class="skip" href="#main">Skip to content</a>
+<aside class="concept"><div class="wrap"><a href="../../examples.html">Back to Cortelis Examples</a><span>Unofficial concept · Customer booking</span></div></aside>
+<header class="mast">
+<div class="wrap navwrap">
+<a class="wordmark" href="index.html" aria-label="Hedge Company home"><span class="seal" aria-hidden="true">H</span><span><strong>Hedge Company</strong><small>International Coin</small></span></a>
+<button class="menu" type="button" hidden aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
+<nav id="navigation" aria-label="Main"><a href="index.html">Home</a><a href="bullion.html">Bullion</a><a href="about.html">About Us</a><a href="faq.html">FAQs</a><a href="visit.html" class="navvisit">Plan a visit</a><a href="owner.html">Owner dashboard</a></nav>
+</div>
+</header>
+
+<main id="main" class="wrap app-main">
+<div class="app-intro"><p class="eyebrow"><i></i> Grand Junction, Colorado</p><h1>Request an appointment.</h1><p>Choose a 30-minute visit. The shop would review your request before confirming.</p></div>
+<p class="demo-banner"><strong>Demo only.</strong> Use fictional information. Requests stay in this browser and are not sent to Hedge Company.</p>
+<div class="booking-grid">
+<section class="panel" aria-labelledby="choose"><h2 id="choose">Pick a time</h2>
+<form id="booking-form" autocomplete="off">
+<fieldset id="booking-fields" disabled>
+<legend class="sr">Appointment request</legend>
+<div class="field-grid">
+<label>Day<select id="book-date" required></select></label>
+<label>Time <span class="muted">(Mountain)</span><select id="book-time" required></select></label>
+</div>
+<label>Reason for visit<select id="book-purpose" required><option value="">Choose a reason</option><option>Buying bullion</option><option>Selling bullion</option><option>Pickup or general questions</option></select></label>
+<div class="field-grid"><label>Name<input id="book-name" maxlength="80" required></label><label>Email<input type="email" id="book-email" maxlength="120" required></label></div>
+<label>Anything to know? <span class="muted">(optional)</span><textarea id="book-note" maxlength="400" rows="3" placeholder="Example: I'd like to ask about 90% silver coins."></textarea></label>
+<div class="form-actions"><button class="button" type="submit">Send demo request</button><button type="button" class="plain" id="fill-demo">Use sample details</button></div>
+</fieldset>
+</form>
+<noscript><p>Enable JavaScript to try the appointment demo.</p></noscript>
+</section>
+<aside class="panel companion" aria-labelledby="next"><p class="eyebrow"><i></i> Next steps</p><h2 id="next">After you request</h2>
+<p>In the demo, the request appears in the owner dashboard as pending. The owner can confirm, reschedule, or decline it. Return here to see the updated status.</p>
+<div id="receipt" hidden class="receipt"><h3>Your latest demo request</h3><p id="receipt-content"></p></div>
+<p class="notice" id="booking-status" role="status"></p><a href="owner.html">Open the owner dashboard</a>
+</aside></div>
+</main>
+<footer class="sitefooter"><div class="wrap">Unofficial concept by <a href="../../examples.html">Cortelis Studio</a>. <a href="https://internationalcoin.com/contact/">Official Hedge Company contact page</a>.</div></footer>
+<script src="menu.js" defer></script>
+<script src="appointments.js" defer></script>
+</body></html>

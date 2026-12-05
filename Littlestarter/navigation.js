@@ -33,3 +33,4 @@ document.querySelector('.nav-container').addEventListener('keydown', (event) => 
 
 compactLayout.addEventListener('change', syncMenu);
 syncMenu();
+

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Consultation | Juniper &amp; Gravel | Fictional concept</title>
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<aside class="concept-bar"><div class="wrap concept-inner"><a href="../../examples.html">Back to Cortelis Examples</a><span>Fictional Cortelis concept</span></div></aside>
+<header class="mast"><div class="wrap mast-inner">
+ <a class="brand" href="index.html" aria-label="Juniper and Gravel home"><span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M16 4c2 5 5 8 9 10h-5c2 4 5 6 8 8H18v6h-4v-6H4c3-2 6-4 8-8H7c4-2 7-5 9-10Z" fill="currentColor"/></svg></span><span>Juniper <em>&amp;</em> Gravel</span></a>
+ <button class="menu" type="button" hidden aria-expanded="false" aria-controls="primary-nav">Menu <span aria-hidden="true">☰</span></button>
+ <nav id="primary-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="services.html">Services</a><a href="about.html">About</a><a href="consultation.html" aria-current="page">Consultation</a></nav>
+</div></header>
+<main id="main">
+<section class="wrap inner-hero consultation-intro">
+ <p class="eyebrow">Project planner demo</p><h1>What are you dreaming up?</h1><p class="lede">Choose the parts of your yard you want to change and get a short brief you could bring to a first conversation.</p>
+</section>
+<section class="wrap planner" aria-label="Consultation project planner">
+ <div class="planner-panel">
+  <p class="notice"><strong>Concept demo only.</strong> No booking, no messages, and no saved data. Use sample details and leave out personal information.</p>
+  <form id="project-form" autocomplete="off">
+   <fieldset id="project-fields" disabled>
+    <legend>Tell us about your space</legend>
+    <div class="form-row">
+     <label>Area to update<select id="space" required><option value="">Choose an area</option><option>Front yard</option><option>Back yard</option><option>Side yard</option><option>Whole property</option></select></label>
+     <label>Ideal timeline<select id="window" required><option value="">Choose a timeline</option><option>Within 3 months</option><option>In 3–6 months</option><option>After 6 months</option><option>Just exploring</option></select></label>
+    </div>
+    <fieldset class="topics"><legend>What would you like to change? <span>(optional)</span></legend>
+     <label><input type="checkbox" value="Low-water planting"> Low-water planting</label>
+     <label><input type="checkbox" value="Patio or paths"> Patio or paths</label>
+     <label><input type="checkbox" value="More shade"> More shade</label>
+     <label><input type="checkbox" value="Irrigation"> Irrigation</label>
+    </fieldset>
+    <label>What would make a difference? <span>(optional)</span><textarea id="notes" rows="4" maxlength="400" placeholder="Example: We’d like a shaded spot to eat and fewer areas to mow."></textarea></label>
+    <div class="actions"><button class="button primary" type="submit">Preview project brief</button><button class="button subtle" id="sample" type="button">Use sample details</button></div>
+   </fieldset>
+  </form>
+  <noscript><p>Enable JavaScript to try the planner.</p></noscript>
+ </div>
+ <aside class="planner-panel brief">
+  <p class="eyebrow">Your preview</p><h2>Project brief</h2><p id="brief-placeholder">The brief will appear here when you’re ready.</p>
+  <div id="brief-result" hidden>
+    <dl><div><dt>Area</dt><dd id="brief-space"></dd></div><div><dt>Timeline</dt><dd id="brief-window"></dd></div><div><dt>Priorities</dt><dd id="brief-topics"></dd></div><div><dt>Project notes</dt><dd id="brief-notes"></dd></div></dl>
+    <button class="button subtle" type="button" id="clear-brief">Clear demo</button>
+  </div>
+  <p id="brief-status" class="status" role="status"></p>
+ </aside>
+</section>
+</main>
+<footer><div class="wrap footer-inner"><div><strong>Juniper &amp; Gravel</strong><p>Independent design concept by <a href="../../examples.html">Cortelis Studio</a>. Not a real landscaping business.</p></div><a href="consultation.html">Try the project planner</a></div></footer>
+</body></html>

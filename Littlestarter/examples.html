@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="style.css">
+    <script src="navigation.js" defer></script>
+    <title>Cortelis Studio | Website Examples</title>
+</head>
+<body>
+    <header id="top">
+        <div class="nav-bar">
+            <div class="nav-container">
+                <a class="site-brand" href="index.html">
+                    <img src="images/cortelis-mark.webp" alt="" width="36" height="36">
+                    <span>Cortelis Studio</span>
+                </a>
+                <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" hidden>Menu</button>
+                <nav id="primary-nav" aria-label="Main navigation">
+                    <ul class="site-nav">
+                        <li><a href="index.html">Home</a></li>
+                        <li><a href="examples.html" aria-current="page">Examples</a></li>
+                        <li><a href="services.html">Services</a></li>
+                        <li><a href="contact.html">Contact</a></li>
+                    </ul>
+                </nav>
+            </div>
+        </div>
+    </header>
+    <main>
+        <section class="examples-section examples-page" aria-labelledby="examples-heading">
+            <div class="example-intro">
+                <p class="example-label">Cortelis Studio / concept websites</p>
+                <h1 id="examples-heading">Examples</h1>
+                <p>Take a look around three websites for different kinds of Grand Valley businesses. Each is a multi-page concept, not a client project or a live service.</p>
+            </div>
+            <div class="example-grid">
+                <article class="example-card">
+                    <a class="example-preview" href="examples/hedge/index.html" aria-label="Explore Hedge Company">
+                        <img src="examples/hedge/bullion.webp" alt="Gold and silver bullion arranged on dark stone" decoding="async">
+                    </a>
+                    <div class="example-copy">
+                        <p class="example-label">Unofficial redesign · Precious metals</p>
+                        <h3>Hedge Company</h3>
+                        <p>Guide customers from product information to a visit. Try requesting an appointment, then manage it in the owner dashboard.</p>
+                        <a class="example-link" href="examples/hedge/index.html" aria-label="Open Hedge Company concept">Explore concept</a>
+                    </div>
+                </article>
+                <article class="example-card">
+                    <a class="example-preview" href="examples/roofing/index.html" aria-label="Explore Red Rim Roofing">
+                        <img src="examples/roofing/hero.webp" alt="Roofing concept for a Western Colorado home" decoding="async">
+                    </a>
+                    <div class="example-copy">
+                        <p class="example-label">Fictional concept · Home services</p>
+                        <h3>Red Rim Roofing</h3>
+                        <p>Help homeowners choose between repair and replacement and show what an online estimate request could look like.</p>
+                        <a class="example-link" href="examples/roofing/index.html" aria-label="Open Red Rim Roofing concept">Explore concept</a>
+                    </div>
+                </article>
+                <article class="example-card">
+                    <a class="example-preview" href="examples/landscaping/index.html" aria-label="Explore Juniper &amp; Gravel">
+                        <img src="examples/landscaping/hero.webp" alt="Low-water garden with stonework and native-style planting" decoding="async">
+                    </a>
+                    <div class="example-copy">
+                        <p class="example-label">Fictional concept · Outdoor living</p>
+                        <h3>Juniper &amp; Gravel</h3>
+                        <p>Show how a landscaper can explain low-water design, share sample projects, and guide visitors toward a consultation.</p>
+                        <a class="example-link" href="examples/landscaping/index.html" aria-label="Open Juniper &amp; Gravel concept">Explore concept</a>
+                    </div>
+                </article>
+            </div>
+        </section>
+        <section class="example-next" aria-labelledby="example-next">
+            <h2 id="example-next">What should your website help customers do?</h2>
+            <p>Request an estimate, book a visit, or understand what makes your work different.</p>
+            <a class="button-link" href="contact.html">Talk about your site</a>
+        </section>
+    </main>
+    <footer id="footer">
+        <p>&copy; Cortelis Studio</p>
+        <a href="contact.html">Contact</a>
+        <div>
+            <a id="back-to-top" href="#top">Back to top</a>
+        </div>
+    </footer>
+</body>
+</html>
+

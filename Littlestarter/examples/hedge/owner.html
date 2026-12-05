@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Owner dashboard | Hedge Company Concept</title><link rel="stylesheet" href="hedge.css"><link rel="stylesheet" href="appointments.css"></head>
+<body data-page="owner">
+<a class="skip" href="#main">Skip to content</a>
+<aside class="concept"><div class="wrap"><a href="../../examples.html">Back to Cortelis Examples</a><span>Unofficial concept · Owner dashboard</span></div></aside>
+<header class="mast">
+<div class="wrap navwrap">
+<a class="wordmark" href="index.html" aria-label="Hedge Company home"><span class="seal" aria-hidden="true">H</span><span><strong>Hedge Company</strong><small>International Coin</small></span></a>
+<button class="menu" type="button" hidden aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
+<nav id="navigation" aria-label="Main"><a href="index.html">Home</a><a href="bullion.html">Bullion</a><a href="about.html">About Us</a><a href="faq.html">FAQs</a><a href="visit.html" class="navvisit">Plan a visit</a><a href="booking.html">Customer booking</a></nav>
+</div>
+</header>
+
+<main id="main" class="wrap app-main">
+<div class="app-intro"><p class="eyebrow"><i></i> Owner view preview</p><h1>Appointments.</h1><p>Review requests, update your schedule, and keep notes for each visit.</p></div>
+<p class="demo-banner"><strong>Demo only.</strong> This dashboard has no owner login. It shows sample records and requests created in this browser. Nothing is sent or synced.</p>
+<section class="metrics" aria-label="Appointment totals">
+<div><span>Pending</span><strong id="pending-count">0</strong></div><div><span>Confirmed</span><strong id="confirmed-count">0</strong></div><div><span>Blocked slots</span><strong id="blocked-count">0</strong></div>
+</section>
+<div class="dashboard-grid">
+<section class="panel" aria-labelledby="requests-title"><div class="panel-head"><h2 id="requests-title">Appointment requests</h2><label>Status filter<select id="status-filter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="confirmed">Confirmed</option><option value="declined">Declined</option><option value="cancelled">Cancelled</option></select></label></div>
+<p class="notice" id="owner-status" role="status"></p><div id="request-list"></div><noscript><p>Enable JavaScript to try the owner dashboard.</p></noscript></section>
+<aside class="panel" aria-labelledby="availability-title"><p class="eyebrow"><i></i> Availability</p><h2 id="availability-title">Block a time</h2><p>Blocked times won’t appear on the customer form in this browser.</p>
+<form id="block-form"><fieldset id="block-fields" disabled><legend class="sr">Block a time</legend><label>Day<select id="block-date" required></select></label><label>Time <span class="muted">(Mountain)</span><select id="block-time" required></select></label><button type="submit" class="button">Block this slot</button></fieldset></form>
+<div id="blocked-list"></div>
+</aside></div></main>
+<footer class="sitefooter"><div class="wrap">Unofficial concept by <a href="../../examples.html">Cortelis Studio</a>.</div></footer>
+<script src="menu.js" defer></script>
+<script src="appointments.js" defer></script>
+</body></html>
