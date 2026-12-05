@@ -1,8 +1,16 @@
+/*
+ * HEDGE APPOINTMENTS / BROWSER-ONLY DEMO
+ * booking.html and owner.html share one localStorage key on this site origin.
+ * No server, login, notification, or real reservation is involved.
+ * The state has three parts: latest request ID, blocked date/time strings,
+ * and an array of requests. Use fictional details only.
+ */
 'use strict';
 
 const $ = id => document.getElementById(id);
 const stateKey = 'cortelis-hedge-appointment-demo-v1';
 const zone = 'America/Denver';
+// Internal status keys stay lowercase; the labels are what visitors see.
 const statuses = { pending:'Pending', confirmed:'Confirmed', declined:'Declined', cancelled:'Cancelled' };
 const dayFormat = new Intl.DateTimeFormat('en-US', {weekday:'short', month:'short', day:'numeric', timeZone:'UTC'});
 const denverDate = new Intl.DateTimeFormat('en-CA', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:zone});
@@ -20,9 +28,13 @@ const el = (tag, cls, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
+// Pending and confirmed requests reserve a slot; declined or cancelled ones do not.
 const active = row => row.status === 'pending' || row.status === 'confirmed';
 const keyFor = (date,time) => date + 'T' + time;
 
+// Generate the next 28 calendar days using today’s date in Denver.
+// UTC arithmetic on a noon date-only value keeps date labels from shifting
+// with the viewer’s local timezone. Return weekdays only, starting tomorrow.
 function businessDates() {
   const parts = Object.fromEntries(denverDate.formatToParts().map(x => [x.type,x.value]));
   const start = toDate(parts.year + '-' + parts.month + '-' + parts.day);
@@ -35,6 +47,7 @@ function businessDates() {
   return result;
 }
 
+// Derive the last 30-minute slot from the closing hour (3 pm Fri, 5 pm Mon–Thu).
 function hours(date) {
   const weekday = toDate(date).getUTCDay();
   if (!(weekday >= 1 && weekday <= 5)) return [];
@@ -43,6 +56,7 @@ function hours(date) {
     String(10+Math.floor(i/2)).padStart(2,'0') + (i%2 ? ':30' : ':00'));
 }
 
+// These two fictional fixtures populate a fresh browser so the dashboard isn’t empty.
 function freshState() {
   const dates = businessDates();
   return {latest:null, blocked:[], requests:[
@@ -51,6 +65,7 @@ function freshState() {
   ]};
 }
 
+// Load the same record shape on both pages. Seed it only if the browser has no record.
 function readState() {
   const raw = localStorage.getItem(stateKey);
   if (raw === null) {
@@ -61,11 +76,14 @@ function readState() {
   return JSON.parse(raw);
 }
 function saveState(data) { localStorage.setItem(stateKey,JSON.stringify(data)); }
+// Start with business hours and remove blocked or reserved times.
+// During rescheduling, exclude the request being moved so its current slot remains selectable.
 function available(data,date,exclude) {
   return hours(date).filter(time =>
     !data.blocked.some(slot => slot === keyFor(date,time)) &&
     !data.requests.some(row => row.id !== exclude && active(row) && row.date === date && row.time === time));
 }
+// Rebuild the time dropdown for the selected day; keep the old selection if still available.
 function updateTimes(dateSelect,timeSelect,data,exclude,prefer) {
   const times=available(data,dateSelect.value,exclude);
   options(timeSelect,times.length ? times : [''], time => time ? clock(time) : 'No available times');
@@ -75,6 +93,7 @@ function updateTimes(dateSelect,timeSelect,data,exclude,prefer) {
 }
 function appError(id) { setText(id,'Browser storage is unavailable. Enable site storage to use the demo. No request was sent.'); }
 
+// CUSTOMER VIEW: create a pending request and show the last request’s status.
 function setupBooking() {
   const date=$('book-date'), time=$('book-time'), form=$('booking-form');
   const send=form.querySelector('button[type=submit]');
@@ -92,11 +111,14 @@ function setupBooking() {
       $('booking-fields').disabled=false;
     } catch { appError('booking-status'); }
   }
+  // Changing the selected day recomputes available times from storage.
   date.addEventListener('change',refresh);
   $('fill-demo').addEventListener('click', () => {
     $('book-name').value='Taylor Reed'; $('book-email').value='taylor@example.com';
     $('book-purpose').value='Selling bullion'; $('book-note').value='I would like to ask about a few silver rounds.';
   });
+  // Stop the actual submit. Re-read availability at click time since a second
+  // tab could have claimed the displayed slot since we populated the dropdown.
   form.addEventListener('submit',event=>{
     event.preventDefault();
     try {
@@ -115,11 +137,14 @@ function setupBooking() {
       setText('booking-status','Demo request saved. Open the dashboard to review it. Nothing was sent.');
     } catch { appError('booking-status'); }
   });
+  // storage fires in other tabs on the same origin; pageshow also refreshes
+  // a page brought back from the browser’s back/forward cache.
   window.addEventListener('storage',event => { if (event.key === stateKey || event.key === null) refresh(); });
   window.addEventListener('pageshow',refresh);
   refresh();
 }
 
+// OWNER VIEW: one browser-local schedule with a request list and a block-time control.
 function setupOwner() {
   const list=$('request-list'), blocked=$('blocked-list'), filter=$('status-filter'), blockDate=$('block-date'), blockTime=$('block-time');
   const blockSubmit=$('block-form').querySelector('button');
@@ -130,6 +155,8 @@ function setupOwner() {
       (card?.querySelector('summary') || $('status-filter')).focus();
     }
   };
+  // Central place to load the latest request, apply an allowed edit, save, and
+  // redraw. The action callback returns false if the edit is no longer valid.
   function mutate(id, change, message) {
     try {
       const data=readState(), row=data.requests.find(item=>item.id===id);
@@ -137,6 +164,8 @@ function setupOwner() {
       saveState(data); refresh(id); report(message,id);
     } catch { appError('owner-status'); }
   }
+  // Build one expandable request card. el() uses textContent, so names and
+  // messages are plain text rather than executable HTML.
   function cardFor(row, data, openId) {
     const card=el('details','request'); card.dataset.id=row.id; card.open=row.id===openId;
     const summary=el('summary','request-summary');
@@ -169,6 +198,8 @@ function setupOwner() {
       if (row.status==='pending') { addAction('Confirm request','confirmed'); addAction('Decline request','declined'); }
       else addAction('Cancel appointment','cancelled');
       body.append(actions);
+      // Rescheduling keeps the current status and checks the new slot against
+      // the latest state before it saves.
       const move=el('details','move'); move.append(el('summary','','Reschedule'));
       const moveForm=el('form','editor'), fields=el('div','field-grid'), d=el('select'), t=el('select');
       const l1=el('label','','New day'), l2=el('label','','New time (Mountain)');
@@ -192,6 +223,8 @@ function setupOwner() {
     }
     card.append(summary,body); return card;
   }
+  // Derive counts, filtered cards, and available times from the saved record.
+  // The optional ID keeps the last edited card open after rebuilding the list.
   function refresh(openId) {
     try {
       const data=readState();
@@ -226,6 +259,7 @@ function setupOwner() {
     try { blockSubmit.disabled=!updateTimes(blockDate,blockTime,readState()); }
     catch { appError('owner-status'); }
   });
+  // A blocked slot changes the customer form in this browser only.
   $('block-form').addEventListener('submit',e=>{
     e.preventDefault();
     try {
@@ -242,5 +276,6 @@ function setupOwner() {
   refresh();
 }
 
+// data-page on <body> selects which of the two screens this file initializes.
 if (document.body.dataset.page === 'booking') setupBooking();
 if (document.body.dataset.page === 'owner') setupOwner();

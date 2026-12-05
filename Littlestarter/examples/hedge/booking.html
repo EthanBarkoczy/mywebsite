@@ -1,9 +1,13 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Request an appointment | Hedge Company Concept</title><link rel="stylesheet" href="hedge.css"><link rel="stylesheet" href="appointments.css"></head>
+<head><!-- Hedge Company concept. Standalone styles: hedge.css; matching menu script: menu.js.
+     The public-facing pages are an unofficial concept. Keep the source attribution and appointment-only wording. -->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Request an appointment | Hedge Company Concept</title><link rel="stylesheet" href="hedge.css"><link rel="stylesheet" href="appointments.css"></head>
 <body data-page="booking">
 <a class="skip" href="#main">Skip to content</a>
 <aside class="concept"><div class="wrap"><a href="../../examples.html">Back to Cortelis Examples</a><span>Unofficial concept · Customer booking</span></div></aside>
+<!-- Shared concept nav: mirror link changes on the other pages in this folder.
+     Keep the active page’s aria-current value and the return link to Cortelis. -->
 <header class="mast">
 <div class="wrap navwrap">
 <a class="wordmark" href="index.html" aria-label="Hedge Company home"><span class="seal" aria-hidden="true">H</span><span><strong>Hedge Company</strong><small>International Coin</small></span></a>
@@ -12,11 +16,13 @@
 </div>
 </header>
 
+<!-- This demo view also links to its counterpart. It is not a real login or reservation system. -->
 <main id="main" class="wrap app-main">
 <div class="app-intro"><p class="eyebrow"><i></i> Grand Junction, Colorado</p><h1>Request an appointment.</h1><p>Choose a 30-minute visit. The shop would review your request before confirming.</p></div>
 <p class="demo-banner"><strong>Demo only.</strong> Use fictional information. Requests stay in this browser and are not sent to Hedge Company.</p>
 <div class="booking-grid">
 <section class="panel" aria-labelledby="choose"><h2 id="choose">Pick a time</h2>
+<!-- The fieldset starts disabled. appointments.js enables it after it populates the dates and browser-local data. IDs are script hooks. -->
 <form id="booking-form" autocomplete="off">
 <fieldset id="booking-fields" disabled>
 <legend class="sr">Appointment request</legend>

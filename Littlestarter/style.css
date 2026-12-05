@@ -1,20 +1,45 @@
+/*
+ * CORTELIS STUDIO / SHARED STYLES
+ * 1. Theme and page foundation     4. Content and footer
+ * 2. Site navbar and states        5. Mobile layout
+ * 3. Hero and buttons              6. Landscape photo and gradients
+ *
+ * Loaded by the four Cortelis pages. examples.css adds the cards on Home and
+ * Examples. The standalone concept sites have their own stylesheets.
+ */
 :root {
+    /* Custom properties hold values you can reuse with var(--property-name). */
     --ink: #111319;
     --paper: #f4f0e7;
     --sand: #d8c6ab;
     --soft-paper: #e9e2d6;
     --gutter: clamp(20px, 5vw, 72px);
     --page-width: 1440px;
+
+    /* Navbar: change spacing here before adjusting the Flexbox rules below. */
+    --nav-padding-y: 7px;
+    --nav-hit-area: 44px;
+
+    /* Hero picture path is relative to THIS stylesheet, not the HTML page. */
+    --hero-image: url("images/grand-valley.webp");
+    --hero-overlay-rgb: 17, 19, 25;
+    --hero-position-desktop: center 55%;
+    --hero-position-mobile: 76% center;
 }
 
+/* Include borders and padding within a box’s specified width. */
 * {
     box-sizing: border-box;
 }
 
+/* Attribute selector: JS toggles the HTML hidden attribute. Keep !important:
+ * otherwise a layout declaration such as display: flex can reveal hidden UI. */
 [hidden] {
     display: none !important;
 }
 
+/* A full-height column gives <main> room to grow on short pages. 100vh is
+ * the fallback; 100dvh follows the visible height as mobile browser bars move. */
 body {
     margin: 0;
     min-height: 100vh;
@@ -27,7 +52,9 @@ body {
     line-height: 1.6;
 }
 
-/* Fill spare height without taking the footer out of normal page flow. */
+/* > means immediate child: this targets the page's <main>, not its sections.
+ * flex: 1 0 auto = grow into spare space, don't shrink, start at content size.
+ * The footer remains below the content; no fixed positioning or overlap. */
 body > main {
     flex: 1 0 auto;
 }
@@ -38,6 +65,9 @@ footer {
     color: var(--paper);
 }
 
+/* 2 | NAVBAR
+ * The bar fills the screen; the inner row caps its width and centers with margin.
+ * space-between sends the brand and the navigation to opposite ends of the row. */
 .nav-bar {
     border-bottom: 1px solid #393632;
 }
@@ -49,14 +79,14 @@ footer {
     gap: 8px 24px;
     max-width: var(--page-width);
     margin: auto;
-    padding: 7px var(--gutter);
+    padding: var(--nav-padding-y) var(--gutter);
 }
 
 .site-brand {
     display: flex;
     align-items: center;
     gap: 10px;
-    min-height: 44px;
+    min-height: var(--nav-hit-area);
     color: var(--paper);
     font-family: Georgia, serif;
     font-size: 1.125rem;
@@ -67,6 +97,8 @@ footer {
     border-radius: 6px;
 }
 
+/* .site-nav is the UL, not the outer NAV. The reset removes the browser’s
+ * default bullets/indent. Flexbox lays links out as a row until the phone rule. */
 .site-nav {
     display: flex;
     flex-wrap: wrap;
@@ -80,7 +112,7 @@ footer {
 .menu-toggle {
     display: flex;
     align-items: center;
-    min-height: 44px;
+    min-height: var(--nav-hit-area);
     padding: 0 12px;
     color: var(--paper);
     font-size: 0.875rem;
@@ -91,6 +123,8 @@ footer {
     text-decoration: none;
 }
 
+/* :hover is a pseudo-class (pointer over a link). [aria-current="page"] is
+ * an attribute selector set in each HTML file, so the active tab stays marked. */
 .site-nav a:hover,
 .site-nav a[aria-current="page"] {
     background: #28272a;
@@ -106,6 +140,9 @@ footer {
     cursor: pointer;
 }
 
+/* ::after is a pseudo-element (a generated box), not another HTML tag.
+ * content: "" creates the box; two borders + rotation create the chevron.
+ * navigation.js changes aria-expanded, which the rule below reads to flip it. */
 .menu-toggle::after {
     content: "";
     width: 6px;
@@ -121,12 +158,17 @@ footer {
     margin-bottom: 0;
 }
 
+/* :focus-visible keeps a distinct keyboard focus outline. Do not remove this
+ * when restyling :hover: keyboard users need to see which item has focus. */
 a:focus-visible,
 button:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 3px;
 }
 
+/* 3 | HERO AND BUTTONS
+ * .hero lays out the text; .landscape-hero later paints the background. An
+ * element can have both classes. Only the homepage adds .hero-home for height. */
 .hero {
     display: flex;
     align-items: stretch;
@@ -152,6 +194,8 @@ button:focus-visible {
     line-height: 1.12;
 }
 
+/* ch is roughly one character width (specifically the font's zero glyph).
+ * clamp(min, preferred, max) makes the heading fluid without huge extremes. */
 .hero h1 {
     max-width: 15ch;
     margin: 0 0 20px;
@@ -173,6 +217,7 @@ button:focus-visible {
     text-transform: uppercase;
 }
 
+/* These links can wrap to another row when there is not enough room. */
 .hero-actions {
     display: flex;
     flex-wrap: wrap;
@@ -201,6 +246,7 @@ footer a {
     text-underline-offset: 4px;
 }
 
+/* 4 | CONTENT AND FOOTER: section spacing, contact boxes, service cards. */
 .content-section {
     padding: 48px var(--gutter);
 }
@@ -228,6 +274,8 @@ footer a {
     font-weight: bold;
 }
 
+/* The ID targets this one block per page. Contact cards start at 200px,
+ * may grow up to 360px, and wrap when a phone can’t fit both on one row. */
 #contact-section {
     display: flex;
     flex-wrap: wrap;
@@ -270,6 +318,7 @@ footer a {
     margin-inline: 0;
 }
 
+/* Grid sets the column tracks here; the mobile query switches to one track. */
 .service-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -286,6 +335,7 @@ footer a {
     margin-bottom: 0;
 }
 
+/* Footer appearance only; placement comes from body and body > main above. */
 #footer {
     padding: 16px var(--gutter) 24px;
     font-size: 0.9rem;
@@ -305,6 +355,11 @@ footer a {
 }
 
 
+/* 5 | MOBILE LAYOUT
+ * 640px is also in navigation.js and the landscape query below. If you change
+ * the navbar breakpoint, update CSS and JS together. Change the hero query only
+ * if you want its crop to switch at the same new width.
+ * The nav goes to a new full-width row; JS controls whether that row is shown. */
 @media (max-width: 640px) {
     .nav-container {
         flex-wrap: wrap;
@@ -334,13 +389,20 @@ footer a {
     }
 }
 
+/* 6 | LANDSCAPE ART DIRECTION
+ * Background layers are painted front to back: gradient first, photo second.
+ * 90deg runs left to right. Alpha 0.82 darkens behind the heading; alpha 0.42
+ * is reached halfway across; transparency at 82% reveals the rock face.
+ * In "position / cover no-repeat", cover fills the area without stretching
+ * the photo, so it may crop. Move the crop with the variables near :root. */
 .landscape-hero {
     max-width: none;
     background:
-        linear-gradient(90deg, rgba(17, 19, 25, 0.82), rgba(17, 19, 25, 0.42) 50%, transparent 82%),
-        url("images/grand-valley.webp") center 55% / cover no-repeat;
+        linear-gradient(90deg, rgba(var(--hero-overlay-rgb), 0.82), rgba(var(--hero-overlay-rgb), 0.42) 50%, transparent 82%),
+        var(--hero-image) var(--hero-position-desktop) / cover no-repeat;
 }
 
+/* The photo goes full width, but the copy stays aligned with site content. */
 .landscape-hero .hero-copy {
     flex: 0 1 var(--page-width);
     width: 100%;
@@ -348,11 +410,14 @@ footer a {
     margin-inline: auto;
 }
 
+/* Phones crop in toward the right side of the photo. The 180deg overlay runs
+ * top to bottom to keep stacked text readable. Recheck contrast at both sizes
+ * after changing the image, crop, or opacity. */
 @media (max-width: 640px) {
     .landscape-hero {
         background:
-            linear-gradient(180deg, rgba(17, 19, 25, 0.78), rgba(17, 19, 25, 0.48)),
-            url("images/grand-valley.webp") 76% center / cover no-repeat;
+            linear-gradient(180deg, rgba(var(--hero-overlay-rgb), 0.78), rgba(var(--hero-overlay-rgb), 0.48)),
+            var(--hero-image) var(--hero-position-mobile) / cover no-repeat;
     }
 
     .landscape-hero .hero-copy {
@@ -360,47 +425,3 @@ footer a {
         padding-block: 48px 56px;
     }
 }
-
-
-/* Homepage concept shelf and full Examples page. */
-.examples-section {
-    margin: auto;
-    max-width: var(--page-width);
-    padding: clamp(34px, 6vw, 78px) var(--gutter);
-}
-.example-intro { max-width: 64ch; margin-bottom: 26px; }
-.example-intro h1,
-.example-intro h2,
-.example-card h3,
-.example-next h2 {
-    font-family: Georgia, serif;
-    font-weight: 400;
-    line-height: 1.08;
-    margin: 0;
-}
-.example-intro h1 { font-size: clamp(3rem, 7vw, 5.75rem); }
-.example-intro h2 { font-size: clamp(2.2rem, 4.4vw, 3.7rem); }
-.example-intro p:not(.example-label) { margin: 10px 0 0; max-width: 60ch; color: #504838; }
-.example-label {
-    margin: 0 0 8px;
-    color: #674b31;
-    font-size: .875rem;
-    font-weight: 750;
-    text-transform: uppercase;
-    letter-spacing: .07em;
-}
-.example-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(14px, 2.3vw, 29px); }
-.example-card { min-width: 0; background: #fdf9f0; border: 1px solid #d8cdbd; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
-.example-preview { display: block; background: #282622; }
-.example-preview:focus-visible { outline-offset: -4px; outline-color: #fff4db; }
-.example-preview img { display: block; width: 100%; aspect-ratio: 1.65; object-fit: cover; }
-.example-copy { flex: 1; display: flex; flex-direction: column; align-items: flex-start; padding: clamp(15px, 2.6vw, 27px); }
-.example-copy h3 { font-size: clamp(1.55rem, 2.7vw, 2.45rem); }
-.example-copy p:not(.example-label) { margin: 10px 0 16px; color: #504838; }
-.example-link { color: #201811; margin-top: auto; min-height: 44px; display: inline-flex; align-items: center; font-weight: 750; text-underline-offset: 5px; }
-.example-link:hover { color: #80512d; }
-.example-next { padding: clamp(32px, 5vw, 64px) var(--gutter); background: var(--soft-paper); }
-.example-next h2 { font-size: clamp(1.8rem, 3.4vw, 2.9rem); }
-.example-next .button-link { border: 1px solid #897563; }
-@media(max-width: 920px) { .example-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media(max-width: 560px) { .example-grid { grid-template-columns: 1fr; } }

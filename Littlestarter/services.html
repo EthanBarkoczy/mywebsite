@@ -3,11 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Shared styles first. HTML controls structure; CSS controls appearance. -->
     <link rel="stylesheet" href="style.css">
+    <!-- defer lets the browser build the navbar before running its script. -->
     <script src="navigation.js" defer></script>
     <title>Cortelis Studio | Services</title>
 </head>
 <body>
+    <!-- SHARED CORTELIS NAV: mirrored in index.html, examples.html, services.html,
+         and contact.html. Edit the link list in all four if it changes. This
+         page’s active link alone gets aria-current="page"; #top is the footer target. -->
     <header id="top">
         <div class="nav-bar">
             <div class="nav-container">
@@ -15,6 +20,8 @@
                     <img src="images/cortelis-mark.webp" alt="" width="36" height="36">
                     <span>Cortelis Studio</span>
                 </a>
+                <!-- The button starts hidden and the links start visible for no-script use.
+                     aria-controls points to the nav ID. JS manages hidden and aria-expanded. -->
                 <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" hidden>Menu</button>
                 <nav id="primary-nav" aria-label="Main navigation">
                     <ul class="site-nav">
@@ -26,6 +33,8 @@
                 </nav>
             </div>
         </div>
+        <!-- .hero spaces the text; .landscape-hero adds the photo and tint in
+             style.css. The photo is decorative, so the headings stay real HTML. -->
         <div class="hero landscape-hero">
             <div class="hero-copy">
                 <p class="eyebrow">Services</p>
@@ -36,6 +45,8 @@
 
     <main id="main-services">
 
+        <!-- One section per service. .muted-section adds the alternate background;
+             remove or move that class if you change the order. -->
         <section class="content-section">
             <div>
                 <h2>Website design</h2>
@@ -58,6 +69,8 @@
         </section>
     </main>
 
+   <!-- Keep the footer below main. style.css fills spare height above it
+        without fixing it to the screen. The Back to top link points to #top. -->
    <footer id="footer">
         <p>&copy; Cortelis Studio</p>
         <a href="contact.html">Contact</a>

@@ -1,3 +1,7 @@
+/* Standalone concept menu. Keep this breakpoint paired with roofing.css.
+ * HTML provides all links by default; JS enhances the small-screen menu.
+ * Use aria-expanded for button state and hidden to keep collapsed links
+ * out of keyboard navigation as well as out of sight. */
 'use strict';
 
 const menu = document.getElementById('menu');
@@ -9,11 +13,13 @@ function showMenu(open) {
   nav.hidden = compact.matches && !open;
 }
 menu.addEventListener('click', () => showMenu(menu.getAttribute('aria-expanded') !== 'true'));
+// Escape closes the menu and returns focus to the button that opened it.
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || menu.getAttribute('aria-expanded') !== 'true') return;
   showMenu(false);
   menu.focus();
 });
+// A breakpoint change can hide the focused control; move focus to a visible one.
 compact.addEventListener('change', () => {
   const menuFocused = document.activeElement === menu;
   const navFocused = nav.contains(document.activeElement);
@@ -23,6 +29,8 @@ compact.addEventListener('change', () => {
 });
 showMenu(false);
 
+// Only the actual demo page has this form. All other pages stop after setting
+// up the menu. Form IDs in HTML and selectors here need to match.
 const form = document.getElementById('estimate-form');
 if (form) {
   const fields = document.getElementById('estimate-fields');
@@ -32,6 +40,8 @@ if (form) {
   const next = document.getElementById('next-info');
   const result = document.getElementById('estimate-result');
   const title = document.getElementById('result-title');
+  // A link like estimate.html?service=replacement can prefill a valid option.
+      // Validate against the existing choices before accepting the URL value.
   const requestedService = new URLSearchParams(location.search).get('service');
   if (requestedService && [...project.options].some(option => option.value === requestedService)) {
     project.value = requestedService;
@@ -42,6 +52,8 @@ if (form) {
     details.value = 'I spotted missing shingles on one side of the roof after a windstorm.';
     project.focus();
   });
+  // preventDefault stops navigation/submission. textContent writes plain text;
+  // never use innerHTML for text entered by a visitor.
   form.addEventListener('submit', event => {
     event.preventDefault();
     document.getElementById('result-project').textContent = project.selectedOptions[0].textContent;

@@ -3,11 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Shared styles first. HTML controls structure; CSS controls appearance. -->
     <link rel="stylesheet" href="style.css">
+    <!-- Card styles come second so they can use the theme in style.css. -->
+    <link rel="stylesheet" href="examples.css">
+    <!-- defer lets the browser finish parsing the navbar before the script runs. -->
     <script src="navigation.js" defer></script>
     <title>Cortelis Studio | Grand Junction Web Design</title>
 </head>
 <body>
+    <!-- SHARED CORTELIS NAV: mirrored in index.html, examples.html, services.html,
+         and contact.html. Edit the link list in all four if it changes. This
+         page’s active link alone gets aria-current="page"; #top is the footer target. -->
     <header id="top">
         <div class="nav-bar">
             <div class="nav-container">
@@ -15,6 +22,8 @@
                     <img src="images/cortelis-mark.webp" alt="" width="36" height="36">
                     <span>Cortelis Studio</span>
                 </a>
+                <!-- The button starts hidden and the links start visible for no-script use.
+                     aria-controls points to the nav ID. JS manages hidden and aria-expanded. -->
                 <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" hidden>Menu</button>
                 <nav id="primary-nav" aria-label="Main navigation">
                     <ul class="site-nav">
@@ -26,6 +35,8 @@
                 </nav>
             </div>
         </div>
+        <!-- .hero spaces the text; .landscape-hero adds the photo and tint in
+             style.css. The photo is decorative, so the headings stay real HTML. -->
         <div class="hero landscape-hero hero-home">
             <div class="hero-copy">
                 <p class="eyebrow">Grand Junction, Colorado</p>
@@ -39,14 +50,23 @@
         </div>
     </header>
 
+    <!-- Main grows to fill spare screen height; keep it a direct child of body. -->
     <main>
+        <!-- HOME EXAMPLE GALLERY. Same cards as examples.html; keep their names,
+             destinations and summaries in sync. They are plain HTML and work without JS. -->
         <section class="examples-section" aria-labelledby="home-examples">
             <div class="example-intro">
                 <p class="example-label">Website concepts</p>
                 <h2 id="home-examples">See what your website could do.</h2>
                 <p>Three local-business examples, each built around a different customer need. Explore the pages and try the interactive demos.</p>
             </div>
+            <!-- ADD A CONCEPT: duplicate one complete article, then update both links,
+                 the image path and alt text, the project label, title, and description.
+                 See the repo README for a copyable card and the full workflow. -->
             <div class="example-grid">
+                <!-- Card anatomy: linked photo, category, project name, summary, text link.
+                     Both links go to the same concept homepage. Use descriptive alt text for
+                     the photo and a project-specific aria-label for each link. -->
                 <article class="example-card">
                     <a class="example-preview" href="examples/hedge/index.html" aria-label="Explore Hedge Company">
                         <img src="examples/hedge/bullion.webp" alt="Gold and silver bullion arranged on dark stone" loading="lazy" decoding="async">
@@ -82,6 +102,8 @@
                 </article>
             </div>
         </section>
+        <!-- Update both the visible value and its mailto:/tel: link. These same
+             Cortelis contact details also appear on the Home and Contact pages. -->
         <section id="contact-section" class="content-section" aria-label="Contact methods">
             <div class="contact-box">
                 <h2>Email</h2>
@@ -112,6 +134,8 @@
         </section>
     </main>
 
+    <!-- Keep the footer below main. style.css fills spare height above it
+         without fixing it to the screen. The Back to top link points to #top. -->
     <footer id="footer">
         <p>&copy; Cortelis Studio</p>
         <a href="contact.html">Contact</a>

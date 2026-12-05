@@ -3,11 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Shared styles first. HTML controls structure; CSS controls appearance. -->
     <link rel="stylesheet" href="style.css">
+    <!-- Card styles come second so they can use the theme in style.css. -->
+    <link rel="stylesheet" href="examples.css">
+    <!-- defer lets the browser finish parsing the navbar before the script runs. -->
     <script src="navigation.js" defer></script>
     <title>Cortelis Studio | Website Examples</title>
 </head>
 <body>
+    <!-- SHARED CORTELIS NAV: mirrored in index.html, examples.html, services.html,
+         and contact.html. Edit the link list in all four if it changes. This
+         page’s active link alone gets aria-current="page"; #top is the footer target. -->
     <header id="top">
         <div class="nav-bar">
             <div class="nav-container">
@@ -15,6 +22,8 @@
                     <img src="images/cortelis-mark.webp" alt="" width="36" height="36">
                     <span>Cortelis Studio</span>
                 </a>
+                <!-- The button starts hidden and the links start visible for no-script use.
+                     aria-controls points to the nav ID. JS manages hidden and aria-expanded. -->
                 <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" hidden>Menu</button>
                 <nav id="primary-nav" aria-label="Main navigation">
                     <ul class="site-nav">
@@ -28,13 +37,21 @@
         </div>
     </header>
     <main>
+        <!-- FULL EXAMPLE GALLERY. Each article is one concept, not a separate
+             Cortelis page. The folder below examples/ holds each concept's own pages. -->
         <section class="examples-section examples-page" aria-labelledby="examples-heading">
             <div class="example-intro">
                 <p class="example-label">Cortelis Studio / concept websites</p>
                 <h1 id="examples-heading">Examples</h1>
                 <p>Take a look around three websites for different kinds of Grand Valley businesses. Each is a multi-page concept, not a client project or a live service.</p>
             </div>
+            <!-- ADD A CONCEPT: duplicate one complete article, then update both links,
+                 the image path and alt text, the project label, title, and description.
+                 See the repo README for a copyable card and the full workflow. -->
             <div class="example-grid">
+                <!-- Card anatomy: linked photo, category, project name, summary, text link.
+                     Both links go to the same concept homepage. Use descriptive alt text for
+                     the photo and a project-specific aria-label for each link. -->
                 <article class="example-card">
                     <a class="example-preview" href="examples/hedge/index.html" aria-label="Explore Hedge Company">
                         <img src="examples/hedge/bullion.webp" alt="Gold and silver bullion arranged on dark stone" decoding="async">
@@ -76,6 +93,8 @@
             <a class="button-link" href="contact.html">Talk about your site</a>
         </section>
     </main>
+    <!-- Keep the footer below main. style.css fills spare height above it
+         without fixing it to the screen. The Back to top link points to #top. -->
     <footer id="footer">
         <p>&copy; Cortelis Studio</p>
         <a href="contact.html">Contact</a>
