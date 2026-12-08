@@ -163,3 +163,34 @@ dialog::backdrop { background: #10251ccc; }
   .invoice-line { grid-template-columns: 1fr 1fr auto; }
   .invoice-line label:first-child { grid-column: 1/-1; }
 }
+
+/* Client checklist detail: use a real progress element and labeled native checkboxes. */
+.client-name, .back-link { font-weight: 740; }
+.back-link { display: inline-block; margin-bottom: .75rem; text-underline-offset: .2em; }
+.client-overview { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 1.05rem; margin-bottom: 1rem; }
+.client-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.client-details dt { font-size: .76rem; color: var(--muted); }
+.client-details dd { margin: 0; overflow-wrap: anywhere; }
+.checklist-meter { background: var(--soft); border-radius: 11px; padding: 1rem; display: flex; flex-direction: column; justify-content: center; }
+.checklist-meter strong { font: 500 clamp(1.45rem, 3vw, 2rem)/1.2 Georgia, serif; }
+.checklist-meter progress { width: 100%; height: .7rem; border-radius: 1rem; appearance: none; margin: .7rem 0 .45rem; background: #cfdccf; }
+.checklist-meter progress::-webkit-progress-bar { background: #cfdccf; border-radius: 1rem; }
+.checklist-meter progress::-webkit-progress-value { background: var(--green); border-radius: 1rem; }
+.checklist-meter progress::-moz-progress-bar { background: var(--green); border-radius: 1rem; }
+.checklist-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .55rem .08rem; }
+.task-check { display: flex; align-items: flex-start; flex: 1; min-width: 0; gap: .6rem; padding: .28rem 0; cursor: pointer; }
+.task-check input[type="checkbox"] { width: 1.15rem; height: 1.15rem; accent-color: var(--green); margin-top: .19rem; flex: none; }
+.task-check strong { overflow-wrap: anywhere; }
+.checklist-row[data-state="done"] .task-check strong { text-decoration: line-through; color: var(--muted); }
+.checklist-row .actions { flex: none; }
+.onboarding-options { display: grid; gap: .65rem; border: 1px solid var(--border); padding: .85rem; border-radius: 11px; background: var(--soft); }
+@media (max-width: 540px) {
+  .client-overview { grid-template-columns: minmax(0, 1fr); }
+  .checklist-row { align-items: flex-start; }
+  .checklist-row .actions { flex-wrap: nowrap; }
+}
+@media (max-width: 360px) {
+  .checklist-row { flex-wrap: wrap; }
+  .task-check { min-width: 100%; }
+  .checklist-row .actions { margin-left: 1.75rem; }
+}

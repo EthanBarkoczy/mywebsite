@@ -53,9 +53,21 @@ test("Durable end-to-end workflow and tenant boundaries", async () => {
     assert.equal((await p.req("/owner",{cookie:client.cookie})).response.headers.get("location"),"/client");
     const c=(await data(p,client.cookie)).body.clients[0];
     const o=owner.cookie;
-    const c2=(await action(p,o,"saveClient",{name:"Second account",email:"second@example.test",website:"example.test",plan:"Site updates",status:"active"})).body.client;
-    const invite=await action(p,o,"invite",{clientId:c2.id});
-    const inviteCode=new URLSearchParams(new URL(invite.body.url).hash.slice(1)).get("token");
+    const c2=(await action(p,o,"saveClient",{name:"Second account",email:"second@example.test",website:"example.test",plan:"Site updates",status:"active",template:"both",createInvite:true})).body;
+    assert.equal(c2.added,14);
+    const c2Id=c2.client.id;
+    const checklist=(await data(p,o)).body.tasks.filter(task=>task.clientId===c2Id);
+    assert.equal(checklist.length,14);
+    assert.equal((await action(p,o,"applyChecklist",{clientId:c2Id,template:"both"})).body.added,0);
+    assert.equal((await action(p,o,"taskStatus",{id:checklist[0].id,status:"done"})).body.task.status,"done");
+    assert.equal((await action(p,o,"taskStatus",{id:checklist[0].id,status:"todo"})).body.task.status,"todo");
+    const customized=(await action(p,o,"saveTask",{id:checklist[0].id,clientId:c2Id,title:"Custom check",due:"",status:"todo"})).body.task;
+    assert.equal(customized.title,"Custom check");
+    assert.equal((await action(p,o,"deleteTask",{id:checklist[1].id})).status,200);
+    assert.equal((await data(p,o)).body.tasks.filter(task=>task.clientId===c2Id).length,13);
+    assert.equal((await action(p,o,"saveClient",{name:"Paused invite",email:"paused@example.test",status:"paused",template:"care",createInvite:true})).status,409);
+    assert.equal((await data(p,o)).body.clients.some(client=>client.email==="paused@example.test"),false);
+    const inviteCode=new URLSearchParams(new URL(c2.url).hash.slice(1)).get("token");
     const activation=await p.req("/api/auth/activate",{data:{token:inviteCode,password}});
     assert.equal(activation.status,200);
     assert.equal((await p.req("/api/auth/activate",{data:{token:inviteCode,password}})).status,410);
@@ -92,8 +104,20 @@ test("Durable end-to-end workflow and tenant boundaries", async () => {
     const payment=await action(p,o,"recordPayment",{id:d.id,method:"Bank transfer"});
     assert.equal(payment.body.invoice.status,"paid");
     assert.equal(payment.body.receipt.totalCents,15000);
-    assert.match((await p.req("/document/"+payment.body.receipt.id,{cookie:client.cookie})).body,/Amount paid/);
-    assert.equal((await action(p,o,"sendDocument",{id:payment.body.receipt.id})).status,200);
+    const receiptId=payment.body.receipt.id;
+    assert.equal(payment.body.receipt.status,"draft");
+    assert.equal((await p.req("/document/"+receiptId,{cookie:client.cookie})).status,404);
+    assert.equal((await data(p,client.cookie)).body.documents.some(d=>d.id===receiptId),false);
+    const receipt=(await action(p,o,"saveReceipt",{id:receiptId,paidOn:"2026-01-01",method:"Check",notes:"Thank you <client>",reference:"Order 47",totalCents:1})).body.document;
+    assert.equal(receipt.totalCents,15000);
+    assert.equal(receipt.method,"Check");
+    assert.equal((await action(p,o,"publishReceipt",{id:receiptId})).status,200);
+    const printed=(await p.req("/document/"+receiptId,{cookie:client.cookie})).body;
+    assert.match(printed,/Amount paid/);
+    assert.match(printed,/Order 47/);
+    assert.match(printed,/Thank you &lt;client&gt;/);
+    assert.equal((await action(p,o,"saveReceipt",{id:receiptId,paidOn:"2026-01-01",method:"Cash"})).status,409);
+    assert.equal((await action(p,o,"sendDocument",{id:receiptId})).status,200);
     assert.equal((await action(p,o,"recordPayment",{id:d.id,method:"Bank transfer"})).status,409);
     const raw=JSON.stringify({type:"email.received",data:{email_id:"mail_123"}});
     const webhook=new Webhook(secret), time=new Date(), id="msg_123";
@@ -112,7 +136,7 @@ test("Durable end-to-end workflow and tenant boundaries", async () => {
     p=await listen(settings,fake);
     assert.ok((await data(p,o)).body.documents.some(x=>x.id===payment.body.receipt.id));
     assert.equal((await p.req("/api/action",{cookie:o,headers:{Origin:"https://other.example.test"},data:{action:"bad"}})).status,403);
-    assert.equal((await action(p,o,"saveClient",{...c2,status:"paused"})).status,200);
+    assert.equal((await action(p,o,"saveClient",{...c2.client,status:"paused"})).status,200);
     assert.equal((await data(p,second)).status,401);
     await p.req("/api/auth/logout",{cookie:o,data:{}});
     assert.equal((await data(p,o)).status,401);
@@ -125,4 +149,39 @@ test("Durable end-to-end workflow and tenant boundaries", async () => {
 test("Production rejects demo, insecure origin, or ephemeral configuration", async () => {
   await assert.rejects(makePortal({NODE_ENV:"production",PORTAL_DEMO:"1"}), /Production requires/);
   await assert.rejects(makePortal({NODE_ENV:"production",PORTAL_ORIGIN:"https://portal.example.test",PORTAL_DB_PATH:":memory:"}), /Production requires/);
+});
+
+test("Uncertain Gmail acceptance pauses a document across restart until the owner reconciles it", async () => {
+  const root=mkdtempSync(join(tmpdir(),"cortelis-gmail-hold-"));
+  const vars={PORTAL_DEMO:"1",PORTAL_DB_PATH:join(root,"db.sqlite"),MAIL_TRANSPORT:"gmail",
+    GMAIL_FROM:"studio@example.test",GMAIL_CLIENT_ID:"test-id",GMAIL_CLIENT_SECRET:"test-secret",GMAIL_REFRESH_TOKEN:"test-refresh"};
+  let sends=0;
+  const fake=async(url)=>{
+    if (url.includes("oauth2.googleapis.com")) return Response.json({access_token:"fake",token_type:"Bearer",expires_in:3600,scope:"https://www.googleapis.com/auth/gmail.send"});
+    if (!url.endsWith("/messages/send")) throw new Error("Unexpected provider call.");
+    sends++;
+    return sends===1 ? Response.json({}, {status:503}) : Response.json({id:"gmail-accepted"});
+  };
+  let p;
+  try {
+    p=await listen(vars,fake);
+    const owner=await login(p,"owner@example.test");
+    const client=await login(p,"juniper@example.test");
+    const c=(await data(p,client.cookie)).body.clients[0];
+    const draft=(await action(p,owner.cookie,"draftInvoice",{clientId:c.id,lines:[{description:"Test service",quantity:1,unitCents:1000}]})).body.document;
+    assert.equal((await action(p,owner.cookie,"sendDocument",{id:draft.id})).status,502);
+    assert.equal((await data(p,owner.cookie)).body.documents.find(d=>d.id===draft.id).deliveryHold,true);
+    assert.equal((await p.req("/document/"+draft.id,{cookie:client.cookie})).status,404);
+    await close(p);
+    p=await listen(vars,fake);
+    assert.equal((await action(p,owner.cookie,"sendDocument",{id:draft.id})).status,409);
+    assert.equal(sends,1);
+    assert.equal((await action(p,owner.cookie,"resolveDocumentDelivery",{id:draft.id,outcome:"notSent"})).status,200);
+    assert.equal((await action(p,owner.cookie,"sendDocument",{id:draft.id})).status,200);
+    assert.equal(sends,2);
+    assert.equal((await p.req("/document/"+draft.id,{cookie:client.cookie})).status,200);
+  } finally {
+    if (p?.server.listening) await close(p);
+    rmSync(root,{recursive:true,force:true});
+  }
 });

@@ -7,10 +7,12 @@ import { readFileSync } from "node:fs";
 import { storage } from "./db.mjs";
 import { buildMailer } from "./mail.mjs";
 import { documentHtml } from "./documents.mjs";
+import { checklistTemplates } from "./checklists.mjs";
 
 const derive = promisify(scrypt);
 const DAY = 86400000;
 const now = () => new Date().toISOString();
+const studioDate = () => new Intl.DateTimeFormat("sv-SE", {timeZone:"America/Denver",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const hash = value => createHash("sha256").update(value).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const emailPattern = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
@@ -166,7 +168,7 @@ export async function makePortal(env = process.env, fetcher = fetch) {
   function scoped(user) {
     if (user.role === "owner")
       return Object.fromEntries([...["clients","tickets","messages","tasks","appointments","documents"].map(k=>[k,list(k)]),["mailMode",mailer.mode]]);
-    const docs = list("documents",user.clientId).filter(d => ["sent","paid"].includes(d.status) || d.kind === "receipt").map(({ mailId,clientSnapshot,...doc })=>doc);
+    const docs = list("documents",user.clientId).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,...doc })=>doc);
     const tickets = list("tickets",user.clientId);
     return {
       clients: [get("clients",user.clientId)],
@@ -175,6 +177,37 @@ export async function makePortal(env = process.env, fetcher = fetch) {
       messages: list("messages",user.clientId).filter(m=>!m.internal && tickets.some(t=>t.id===m.ticketId && t.source==="portal")),
       tasks:[], appointments:list("appointments",user.clientId), documents:docs
     };
+  }
+  // Called inside the client-create transaction so onboarding either saves
+  // all selected pieces or leaves the workspace unchanged.
+  function makeInvite(c) {
+    if (c.status !== "active") fail(409,"Activate the client before creating an invite.");
+    const code = token();
+    db.prepare("INSERT INTO invites VALUES (?,?,?) ON CONFLICT(clientId) DO UPDATE SET token=excluded.token,expires=excluded.expires")
+      .run(hash(code),c.id,Date.now()+3*DAY);
+    return origin + "/activate#token=" + code;
+  }
+  function addChecklist(clientId, template) {
+    if (template === undefined || template === "") return 0;
+    if (!["launch","care","both"].includes(template)) fail(400,"Choose a valid starter checklist.");
+    const today = studioDate();
+    const groups = template === "both" ? ["launch","care"] : [template];
+    const present = new Set(list("tasks",clientId).map(task=>task.templateKey));
+    let added = 0;
+    for (const group of groups) {
+      for (const [key,title] of checklistTemplates[group]) {
+        const templateKey = group === "care" ? group + ":" + today.slice(0,7) + ":" + key : group + ":" + key;
+        if (!present.has(templateKey)) {
+          put("tasks",{clientId,title,due:"",status:"todo",templateKey,checklist:group});
+          added++;
+        }
+      }
+    }
+    return added;
+  }
+  function publishReceipt(d) {
+    if (d.kind !== "receipt" || d.status !== "draft") fail(409,"Only a receipt draft can be published.");
+    return put("documents",{...d,status:"ready",issuedAt:now()});
   }
   function draftToSent(doc) {
     if (doc.kind !== "invoice" || doc.status !== "draft") fail(409,"Only draft invoices can be published.");
@@ -202,23 +235,37 @@ export async function makePortal(env = process.env, fetcher = fetch) {
             if (login && old.email === address) db.prepare("UPDATE users SET name=? WHERE id=?").run(fields.name,login.id);
             if (login && old.email !== address) db.prepare("DELETE FROM users WHERE id=?").run(login.id);
           }
-          return { client:saved };
+          const added = addChecklist(saved.id,body.template);
+          const url = body.createInvite === true ? makeInvite(saved) : undefined;
+          return { client:saved, added, ...(url ? {url} : {}) };
         });
       }
       case "invite": {
         owner(user);
+        return {url:makeInvite(requireRecord("clients",body.clientId))};
+      }
+      case "applyChecklist": {
+        owner(user);
         const c = requireRecord("clients",body.clientId);
-        if (c.status !== "active") fail(409,"Activate the client before creating an invite.");
-        const code = token();
-        db.prepare("INSERT INTO invites VALUES (?,?,?) ON CONFLICT(clientId) DO UPDATE SET token=excluded.token,expires=excluded.expires")
-          .run(hash(code),c.id,Date.now()+3*DAY);
-        return { url:origin + "/activate#token=" + code };
+        return transaction(()=>({added:addChecklist(c.id,body.template)}));
       }
       case "saveTask": {
         owner(user);
         const old = body.id ? requireRecord("tasks",body.id) : {};
         const c = requireRecord("clients",body.clientId);
-        return { task:put("tasks",{...old,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:option(body.status,values.task)}) };
+        const provenance = old.clientId && old.clientId !== c.id ? {templateKey:null,checklist:null} : {};
+        return { task:put("tasks",{...old,...provenance,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:option(body.status,values.task)}) };
+      }
+      case "taskStatus": {
+        owner(user);
+        const t = requireRecord("tasks",body.id);
+        return {task:put("tasks",{...t,status:option(body.status,values.task)})};
+      }
+      case "deleteTask": {
+        owner(user);
+        const t = requireRecord("tasks",body.id);
+        db.prepare("DELETE FROM records WHERE kind='tasks' AND id=?").run(t.id);
+        return {};
       }
       case "newTicket": {
         clientUser(user);
@@ -254,9 +301,23 @@ export async function makePortal(env = process.env, fetcher = fetch) {
         const address = email(t.from.match(/<([^<>]+)>\s*$/)?.[1] || t.from);
         const key = "cortelis-reply/" + hash(t.id + "\0" + text);
         if (!list("messages").some(m=>m.deliveryKey===key)) {
-          try { await mailer.reply(address,t,text,key); }
-          catch { fail(502,"The email provider did not accept the reply. Check mail setup and retry."); }
-          put("messages",{clientId:t.clientId,ticketId:t.id,body:text,author:user.name,internal:true,deliveryKey:key});
+          if (activeSends.has(key)) fail(409,"This reply is already sending.");
+          const needsHold = mailer.transport === "gmail";
+          if (needsHold && get("mailHolds",key)) fail(409,"Check Gmail Sent before re-sending this reply. If needed, finish it from Gmail.");
+          activeSends.add(key);
+          try {
+            if (needsHold) put("mailHolds",{id:key});
+            try { await mailer.reply(address,t,text,key); }
+            catch (err) {
+              if (needsHold && err.uncertain) fail(502,"Gmail did not confirm delivery. Check Gmail Sent before re-sending.");
+              if (needsHold) db.prepare("DELETE FROM records WHERE kind='mailHolds' AND id=?").run(key);
+              fail(502,"The email provider did not accept the reply. Check mail setup and retry.");
+            }
+            transaction(() => {
+              put("messages",{clientId:t.clientId,ticketId:t.id,body:text,author:user.name,internal:true,deliveryKey:key});
+              if (needsHold) db.prepare("DELETE FROM records WHERE kind='mailHolds' AND id=?").run(key);
+            });
+          } finally { activeSends.delete(key); }
         }
         return { mailMode:mailer.mode };
       }
@@ -282,7 +343,7 @@ export async function makePortal(env = process.env, fetcher = fetch) {
         if (totalCents < 1 || totalCents > 100000000) fail(400,"Enter a total between $0.01 and $1,000,000.");
         const due = date(body.due,"Due date");
         const old = body.id ? requireRecord("documents",body.id) : null;
-        if (old && (old.kind !== "invoice" || old.status !== "draft" || activeSends.has(old.id))) fail(409,"Only an unsent draft can be edited.");
+        if (old && (old.kind !== "invoice" || old.status !== "draft" || old.deliveryHold || activeSends.has(old.id))) fail(409,"Only an unsent draft can be edited.");
         return transaction(() => {
           const number = old?.number || `INV-${String(next("invoice")).padStart(5,"0")}`;
           return {document:put("documents",{...old,clientId:c.id,kind:"invoice",number,status:"draft",lines,totalCents,due,issuedAt:null,
@@ -292,34 +353,73 @@ export async function makePortal(env = process.env, fetcher = fetch) {
       case "publishInvoice": {
         owner(user);
         const d = requireRecord("documents",body.id);
-        if (activeSends.has(d.id)) fail(409,"This document is being sent.");
+        if (activeSends.has(d.id) || d.deliveryHold) fail(409,"Resolve the email attempt before publishing.");
         return {document:draftToSent(d)};
+      }
+      case "saveReceipt": {
+        owner(user);
+        const d = requireRecord("documents",body.id);
+        if (d.kind !== "receipt" || d.status !== "draft" || d.deliveryHold || activeSends.has(d.id))
+          fail(409,"Only an unsent receipt draft can be edited.");
+        const paidOn = date(body.paidOn,"Payment date",true);
+        if (paidOn > studioDate()) fail(400,"Enter a payment date that is not in the future.");
+        return {document:put("documents",{...d,paidOn,
+          notes:str(body.notes,1200,"Notes",false),reference:str(body.reference,120,"Payment reference",false),
+          method:str(body.method,100,"Payment method")})};
+      }
+      case "publishReceipt": {
+        owner(user);
+        const d = requireRecord("documents",body.id);
+        if (d.deliveryHold || activeSends.has(d.id)) fail(409,"Resolve the email attempt before publishing.");
+        return {document:publishReceipt(d)};
+      }
+      case "resolveDocumentDelivery": {
+        owner(user);
+        const d = requireRecord("documents",body.id);
+        if (!d.deliveryHold || activeSends.has(d.id)) fail(409,"There is no paused send to review.");
+        const outcome = option(body.outcome,["sent","notSent"]);
+        return {document:put("documents",{...d,deliveryHold:false,...(outcome==="sent" ? {
+          mailId:"confirmed-in-sent-folder",status:d.status==="paid" ? "paid" : "sent",issuedAt:d.issuedAt || now()
+        } : {})})};
       }
       case "sendDocument": {
         owner(user);
         const d = requireRecord("documents",body.id);
         if (d.mailId) fail(409,"This document has already been accepted by the mail provider.");
         if (activeSends.has(d.id)) fail(409,"This document is already being sent.");
+        if (d.deliveryHold) fail(409,"Check Gmail Sent and resolve the previous attempt before sending again.");
         if (mailer.mode === "disabled") fail(503,"Connect a verified email sender first, or publish the invoice without emailing it.");
         const c = requireRecord("clients",d.clientId);
         if (c.email !== d.clientSnapshot?.email) fail(409,"The billing email changed. Review the document before sending it.");
         activeSends.add(d.id);
+        // Gmail does not guarantee deduplication. Persist this hold before the
+        // network call so a restart cannot turn an uncertain send into a retry.
+        const needsHold = mailer.transport === "gmail";
         try {
-          const result = await mailer.send(d,c,origin,issuer.instructions);
+          if (needsHold) put("documents",{...d,deliveryHold:true});
+          let result;
+          try { result = await mailer.send(d,c,origin,issuer.instructions); }
+          catch (err) {
+            if (needsHold && err.uncertain) fail(502,"Gmail did not confirm the result. Check Gmail Sent before retrying.");
+            if (needsHold) put("documents",{...requireRecord("documents",d.id),deliveryHold:false});
+            fail(502,"The email provider did not accept this send. Check mail setup and retry.");
+          }
           const latest = requireRecord("documents",d.id);
-          return {document:put("documents",{...latest,mailId:result.id,status:latest.status === "paid" ? "paid" : "sent",issuedAt:latest.issuedAt || now()}),mailMode:mailer.mode};
-        } catch { fail(502,"The email provider did not accept this send. Check mail setup and retry."); }
-        finally { activeSends.delete(d.id); }
+          return {document:put("documents",{...latest,deliveryHold:false,mailId:result.id,status:latest.status === "paid" ? "paid" : "sent",issuedAt:latest.issuedAt || now()}),mailMode:mailer.mode};
+        } finally { activeSends.delete(d.id); }
       }
       case "recordPayment": {
         owner(user);
         const method = str(body.method,100,"Payment method");
+        const paidOn = date(body.paidOn,"Payment date") || studioDate();
+        if (paidOn > studioDate()) fail(400,"Enter a payment date that is not in the future.");
         return transaction(() => {
           const d = requireRecord("documents",body.id);
           if (d.kind !== "invoice" || d.status !== "sent") fail(409,"Only a published, unpaid invoice can be marked paid.");
           const invoice = put("documents",{...d,status:"paid"});
-          const receipt = put("documents",{clientId:d.clientId,kind:"receipt",number:`REC-${String(next("receipt")).padStart(5,"0")}`,status:"ready",
-            lines:d.lines,totalCents:d.totalCents,issuedAt:now(),method,invoiceId:d.id,invoiceNumber:d.number,clientSnapshot:d.clientSnapshot});
+          const receipt = put("documents",{clientId:d.clientId,kind:"receipt",number:`REC-${String(next("receipt")).padStart(5,"0")}`,status:"draft",
+            lines:d.lines,totalCents:d.totalCents,issuedAt:null,paidOn,method,notes:"",reference:"",
+            invoiceId:d.id,invoiceNumber:d.number,clientSnapshot:d.clientSnapshot});
           return {invoice,receipt};
         });
       }
