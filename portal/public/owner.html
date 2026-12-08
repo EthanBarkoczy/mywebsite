@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#183a2e">
+  <title>Owner workspace | Cortelis Studio</title>
+  <link rel="stylesheet" href="/owner.css">
+  <script src="/owner.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#workspace">Skip to workspace</a>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="Cortelis workspace home">
+      <span class="brand-mark" aria-hidden="true">C</span>
+      <span><strong>Cortelis Studio</strong><small>OWNER WORKSPACE</small></span>
+    </a>
+    <p class="nav-label">WORKSPACE</p>
+    <nav aria-label="Workspace">
+      <a href="#overview" data-tab="overview"><span aria-hidden="true">◈</span>Overview</a>
+      <a href="#inbox" data-tab="inbox"><span aria-hidden="true">▤</span>Inbox</a>
+      <a href="#clients" data-tab="clients"><span aria-hidden="true">◎</span>Clients</a>
+      <a href="#work" data-tab="work"><span aria-hidden="true">☷</span>Website work</a>
+      <a href="#billing" data-tab="billing"><span aria-hidden="true">▧</span>Billing</a>
+      <a href="#appointments" data-tab="appointments"><span aria-hidden="true">◷</span>Appointments</a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="avatar" id="avatar" aria-hidden="true">C</span>
+      <div><strong id="owner-name">Cortelis</strong><small>Studio owner</small></div>
+      <button class="sign-out" type="button" data-logout>Sign out</button>
+    </div>
+  </aside>
+  <main id="workspace" tabindex="-1">
+    <div class="top">
+      <span><span class="top-home">Studio</span> / <strong id="crumb">Overview</strong></span>
+      <button class="sign-out mobile-sign-out" type="button" data-logout>Sign out</button>
+      <time id="today"></time>
+    </div>
+    <div class="content" id="view" aria-busy="true"><p class="initial">Opening your workspace…</p></div>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+  </main>
+</div>
+<dialog id="modal" aria-labelledby="dialog-title">
+  <div class="dialog-heading"><h2 id="dialog-title">Workspace</h2><button type="button" class="close" aria-label="Close dialog" id="close-dialog">×</button></div>
+  <div id="dialog-body"></div>
+</dialog>
+<noscript><p class="noscript">Enable JavaScript to use the Cortelis Studio workspace.</p></noscript>
+</body>
+</html>

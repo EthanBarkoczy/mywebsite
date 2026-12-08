@@ -1,0 +1,8 @@
+{
+  "name": "cortelis-studio-portal",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node --env-file-if-exists=.env server.mjs", "test": "node --test" },
+  "dependencies": { "svix": "^1.85.0" }
+}

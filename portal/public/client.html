@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Client portal | Cortelis Studio</title>
+  <link rel="stylesheet" href="/client.css">
+  <script defer src="/client.js"></script>
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="#overview"><span class="monogram" aria-hidden="true">C</span><span>Cortelis<span class="brand-muted"> Studio</span></span></a>
+    <span class="top-label">Client portal</span>
+    <form id="sign-out" action="/api/auth/logout" method="post"><button class="sign-out" type="submit">Sign out <span aria-hidden="true">↗</span></button></form>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Client workspace">
+      <div class="account" hidden>
+        <span class="account-icon" aria-hidden="true" id="initials"></span>
+        <span><strong id="workspace-name"></strong><small>Client workspace</small></span>
+      </div>
+      <nav class="nav" aria-label="Client portal navigation">
+        <a href="#overview" data-view="overview"><span aria-hidden="true">◈</span> Overview</a>
+        <a href="#requests" data-view="requests"><span aria-hidden="true">▤</span> Support requests</a>
+        <a href="#appointments" data-view="appointments"><span aria-hidden="true">◷</span> Appointments</a>
+        <a href="#billing" data-view="billing"><span aria-hidden="true">▧</span> Invoices &amp; receipts</a>
+      </nav>
+    </aside>
+    <main id="main" tabindex="-1">
+      <p class="feedback" id="announcement" role="status" hidden></p>
+      <div id="view" aria-busy="true"><p class="empty">Loading your workspace…</p></div>
+      <noscript><p class="empty">Enable JavaScript to use this portal.</p></noscript>
+    </main>
+  </div>
+  <footer class="footer"><span>Cortelis Studio</span><span>Website design &amp; care · Grand Junction, Colorado</span></footer>
+</body>
+</html>
