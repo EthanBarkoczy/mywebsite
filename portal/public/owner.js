@@ -84,6 +84,14 @@ function clientDetailId() {
   try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
 }
 function clientHref(id) { return '#clients/'+encodeURIComponent(id); }
+function ticketHref(id) { return '#inbox/'+encodeURIComponent(id); }
+function ticketRouteId() {
+  const raw = location.hash.match(/^#inbox\/([^/]+)$/)?.[1];
+  try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
+}
+function linkedTicketLink(task) {
+  return task.sourceTicketId ? `<a class="meta" href="${ticketHref(task.sourceTicketId)}">View source request</a>` : '';
+}
 async function load() {
   const response = await api('/api/data');
   for (const key of Object.keys(state.data)) state.data[key] = key === 'mailMode' ? response[key] : getArray(response[key]);
@@ -95,6 +103,11 @@ function currentTab() {
 function render() {
   const tab = currentTab();
   const detail = tab === 'clients' && client(clientDetailId());
+  const directTicket = tab === 'inbox' && record('tickets',ticketRouteId());
+  if (directTicket && state.ticketId !== directTicket.id) {
+    state.ticketId = directTicket.id;
+    state.inboxFilter = 'all';
+  }
   $('#crumb').textContent = detail ? 'Clients / '+detail.name : labels[tab];
   document.title = labels[tab] + ' | Cortelis Studio';
   for (const a of document.querySelectorAll('nav [data-tab]')) {
@@ -142,9 +155,16 @@ function ticketDetail(t) {
   if (!t) return empty('No ticket selected','Select a request to read the conversation.');
   const emailTicket = t.source === 'email';
   const thread = state.data.messages.filter(m=>String(m.ticketId)===String(t.id)).sort((x,y)=>String(x.createdAt||'').localeCompare(String(y.createdAt||'')));
+  const linked = t.clientId && state.data.tasks.find(task=>task.sourceTicketId===t.id && task.clientId===t.clientId);
   const created = t.createdAt ? fmtDate(t.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
   return `<div class="panel-heading"><h2>${html(t.subject)}</h2>${pill(t.status)}</div><p class="meta">${html([label(t.source), t.from || client(t.clientId)?.name,created].filter(Boolean).join(' · '))}</p>
   <div class="actions"><label>Request status<select id="ticket-status" data-id="${html(t.id)}">${options(['open','waiting','closed'],t.status)}</select></label>${emailTicket ? `<label>Organize under a client<select id="ticket-client" data-id="${html(t.id)}">${clientsOptions(t.clientId,'Unassigned')}</select></label>` : ''}</div>
+  <div class="linked-work">
+    <span class="eyebrow">Private website work</span>
+    ${linked ? `<div class="actions"><strong>${html(linked.title)}</strong>${pill(linked.status)} <a href="${clientHref(t.clientId)}">Open checklist</a></div>`
+      : t.clientId ? actionButton('taskFromTicket','Create checklist task',t.id)
+      : '<p class="meta">Assign a client to create a private checklist task.</p>'}
+  </div>
   <div class="conversation"><article class="message"><h3>Original request</h3>${paragraph(t.body)}</article>${thread.map(m=>`<article class="message ${m.internal ? 'internal' : ''}"><h3>${html(m.deliveryKey ? 'Email reply' : m.internal ? 'Internal note' : label(m.author))}</h3><span class="meta">${html(fmtDate(m.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</span>${paragraph(m.body)}</article>`).join('')}</div>
   <form id="reply-form" class="compose" data-id="${html(t.id)}">
     <label>Message<textarea name="body" required maxlength="6000" placeholder="Write a reply or leave an internal note"></textarea></label>
@@ -183,7 +203,7 @@ function clientDetail(c) {
     <progress aria-label="Checklist progress" value="${done}" max="${count||1}"></progress><p class="meta">${count ? (count-done)+' task'+(count-done===1?'':'s')+' left' : 'Add a task or start from a template.'}</p></div></section>`;
   const rows = visible.length ? `<ul class="list">${visible.map(t=>`<li class="checklist-row" data-state="${html(t.status)}">
      <label class="task-check"><input type="checkbox" data-task-toggle="${html(t.id)}" ${t.status==='done'?'checked':''}><span><strong>${html(t.title)}</strong><span class="meta">${t.due ? 'Due '+html(fmtDate(t.due)) : 'No due date'}${t.status==='doing' ? ' · In progress' : ''}</span></span></label>
-     <div class="actions">${actionButton('editTask','Edit',t.id)}${actionButton('deleteTask','Remove',t.id)}</div>
+     <div class="actions">${linkedTicketLink(t)}${actionButton('editTask','Edit',t.id)}${actionButton('deleteTask','Remove',t.id)}</div>
     </li>`).join('')}</ul>` : empty(count ? 'No tasks match this filter' : 'No checklist tasks',count ? 'Choose a different filter to see the rest of this checklist.' : 'Add a task or apply a starter checklist for this client.');
   return `<a class="back-link" href="#clients">← All clients</a>`+head(c.name,'Track this website’s tasks and manage client access without leaving this page.',actionButton('newTask','Add task',c.id,''),'Client workspace')+
     readout+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
@@ -193,7 +213,7 @@ function work() {
   const groups = ['todo','doing','done'];
   const columns = groups.map(g => {
     const tasks = getArray(state.data.tasks).filter(x=>x.status===g && (!state.workClient || String(x.clientId)===state.workClient)).sort((x,y)=>(x.due||'9999').localeCompare(y.due||'9999'));
-    return section(label(g), tasks.length ? tasks.map(t => `<article class="task"><h3>${html(t.title)}</h3><span class="meta">${html(cname(t.clientId))}</span><span class="meta">${t.due ? 'Due '+html(fmtDate(t.due)) : 'No due date'}</span><div class="actions">${actionButton('editTask','Edit',t.id)}${g !== 'done' ? actionButton('advanceTask',g==='todo'?'Start':'Mark done',t.id) : ''}</div></article>`).join('') : empty('No tasks here','Website work will show up in this column.'));
+    return section(label(g), tasks.length ? tasks.map(t => `<article class="task"><h3>${html(t.title)}</h3><span class="meta">${html(cname(t.clientId))}</span><span class="meta">${t.due ? 'Due '+html(fmtDate(t.due)) : 'No due date'}</span><div class="actions">${linkedTicketLink(t)}${actionButton('editTask','Edit',t.id)}${g !== 'done' ? actionButton('advanceTask',g==='todo'?'Start':'Mark done',t.id) : ''}</div></article>`).join('') : empty('No tasks here','Website work will show up in this column.'));
   });
   return head('Website work','Prioritize what needs to happen next across all client websites.',actionButton('newTask','Add website task',state.workClient,''))+`<div class="filter-bar"><label>Client<select id="work-client-filter">${clientsOptions(state.workClient,'All clients')}</select></label></div><div class="kanban">${columns.join('')}</div>`;
 }
@@ -251,11 +271,18 @@ function clientForm(c) {
 }
 function taskForm(t, presetClient='') {
   if (!state.data.clients.length) return setNotice('Add a client before creating a website task.',true);
-  showDialog(t ? 'Edit website task' : 'Add website task', formMarkup('saveTask',`${clientDetailId()
+  showDialog(t ? 'Edit website task' : 'Add website task', formMarkup('saveTask',`${(clientDetailId() || t?.sourceTicketId)
     ? `<p class="meta">Checklist for ${html(cname(t?.clientId||presetClient||clientDetailId()))}</p><input type="hidden" name="clientId" value="${html(t?.clientId||presetClient||clientDetailId())}">`
     : `<label>Client<select required name="clientId">${clientsOptions(t?.clientId||presetClient)}</select></label>`}
    ${field('title','Task',t?.title,'required maxlength="180" autofocus placeholder="e.g., Update spring services page"')}
    <div class="field-grid">${field('due','Due date (optional)',dateValue(t?.due),'','date')}<label>Status<select name="status">${options(['todo','doing','done'],t?.status||'todo')}</select></label></div>`,'Save task',t?.id));
+}
+function linkedTaskForm(ticket) {
+  if (!ticket?.clientId) return;
+  showDialog('Create checklist task',formMarkup('taskFromTicket',
+    `<p class="meta">Add private work to ${html(cname(ticket.clientId))}’s checklist. The request stays open and no message is sent.</p>
+     ${field('title','Task title',ticket.subject,'required maxlength="180" autofocus')}
+     ${field('due','Due date (optional)','','','date')}`, 'Create task',ticket.id));
 }
 function lineMarkup(line={}) {
   return `<div class="invoice-line">${field('description','Description',line.description || '','required maxlength="200" placeholder="e.g., Monthly website care"')}
@@ -340,6 +367,7 @@ async function runCommand(command,id,button) {
   switch (command) {
     case 'selectTicket': {
       state.ticketId = id;
+      if (ticketRouteId() && ticketRouteId() !== id) history.replaceState(null,'','#inbox');
       const ticket = record('tickets',id);
       $('#ticket-detail').innerHTML = ticketDetail(ticket);
       for (const b of view.querySelectorAll('[data-command="selectTicket"]')) b.setAttribute('aria-pressed',String(b.dataset.id===id));
@@ -364,6 +392,7 @@ async function runCommand(command,id,button) {
       break;
     }
     case 'newTask': taskForm(null,id); break;
+    case 'taskFromTicket': linkedTaskForm(record('tickets',id)); break;
     case 'applyTemplate': {
       const c = client(id);
       if (!c) break;
@@ -503,6 +532,7 @@ document.addEventListener('submit',async event => {
     }
     render();
     let note = ['sendDocument','emailReply'].includes(action) ? mailFeedback(result,actionSuccess[action]) : actionSuccess[action];
+    if (action === 'taskFromTicket') note = result.created ? 'Task added to the client’s private checklist.' : 'This request already has a linked task.';
     if (action === 'applyChecklist') note = result.added ? `${result.added} task${result.added===1?'':'s'} added.` : 'No new tasks were needed.';
     if (creatingClient) note = result.added ? `Client created with ${result.added} starter task${result.added===1?'':'s'}.` : 'Client created.';
     setNotice(note || 'Saved.');
@@ -555,7 +585,10 @@ document.addEventListener('change',async event => {
     return;
   }
   if (['inbox-filter','document-filter','checklist-filter','work-client-filter'].includes(field.id)) {
-    if (field.id==='inbox-filter') state.inboxFilter = field.value;
+    if (field.id==='inbox-filter') {
+      if (ticketRouteId()) history.replaceState(null,'','#inbox');
+      state.inboxFilter = field.value;
+    }
     else if (field.id==='checklist-filter') state.checklistFilter = field.value;
     else if (field.id==='work-client-filter') state.workClient = field.value;
     else state.documentsFilter = field.value;
@@ -576,6 +609,7 @@ document.addEventListener('change',async event => {
 window.addEventListener('hashchange',() => {
   if (!state.user) return;
   if (location.hash === '#workspace') return;
+  if (ticketRouteId()) state.inboxFilter = 'all';
   state.checklistFilter = 'all';
   render();
   if (!dialog.open) $('#workspace').focus({preventScroll:true});

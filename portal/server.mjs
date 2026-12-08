@@ -249,10 +249,24 @@ export async function makePortal(env = process.env, fetcher = fetch) {
         const c = requireRecord("clients",body.clientId);
         return transaction(()=>({added:addChecklist(c.id,body.template)}));
       }
+      case "taskFromTicket": {
+        owner(user);
+        const t = requireRecord("tickets",body.id);
+        if (!t.clientId) fail(409,"Assign this request to a client first.");
+        // Derive the client from the saved ticket, never from form input.
+        // Copy only the title explicitly reviewed by the owner, not the thread.
+        return transaction(() => {
+          const existing = list("tasks",t.clientId).find(task=>task.sourceTicketId===t.id);
+          if (existing) return {task:existing,created:false};
+          return {task:put("tasks",{clientId:t.clientId,sourceTicketId:t.id,
+            title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:"todo"}),created:true};
+        });
+      }
       case "saveTask": {
         owner(user);
         const old = body.id ? requireRecord("tasks",body.id) : {};
         const c = requireRecord("clients",body.clientId);
+        if (old.sourceTicketId && old.clientId !== c.id) fail(409,"A task linked to a request must stay with that client.");
         const provenance = old.clientId && old.clientId !== c.id ? {templateKey:null,checklist:null} : {};
         return { task:put("tasks",{...old,...provenance,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:option(body.status,values.task)}) };
       }
@@ -281,6 +295,9 @@ export async function makePortal(env = process.env, fetcher = fetch) {
         const t = requireRecord("tickets",body.id);
         if (t.source !== "email") fail(409,"A portal request cannot be moved between client accounts.");
         const clientId = body.clientId ? requireRecord("clients",body.clientId).id : null;
+        if (clientId !== t.clientId && t.clientId &&
+            list("tasks",t.clientId).some(task=>task.sourceTicketId===t.id))
+          fail(409,"Remove the linked checklist task before reassigning this request.");
         return {ticket:put("tickets",{...t,clientId})};
       }
       case "reply": {

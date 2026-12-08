@@ -194,3 +194,8 @@ dialog::backdrop { background: #10251ccc; }
   .task-check { min-width: 100%; }
   .checklist-row .actions { margin-left: 1.75rem; }
 }
+
+/* Ticket-to-task is owner-only; visually separate it from client replies. */
+.linked-work { display:grid; gap:.45rem; margin:1rem 0; padding:.8rem 1rem; border:1px solid var(--line,#d8ded3); border-radius:.7rem; }
+.linked-work > button { justify-self:start; }
+.linked-work .meta { margin:0; }
