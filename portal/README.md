@@ -93,3 +93,46 @@ to run the test suite.
 No Vercel project, hosted database, email changes, or DNS are part of this
 review build. Before inviting clients, validate the protected preview,
 owner MFA/recovery, backup/restore, and the actual Gmail send separately.
+
+### Live Stripe invoice links (optional)
+
+This is for the private owner workspace on a hosting plan that permits
+commercial use. Leave all Stripe variables unset in the demo, Preview and
+Development. Never place values in Git, browser JavaScript, chat, or the
+marketing site's settings.
+
+1. The owner activates their Stripe account and enters identity and payout
+   information directly in Stripe. Copy the live account ID (`acct_…`) into
+   `STRIPE_INVOICE_ACCOUNT` for the private workspace.
+2. Create a restricted **live** API key for this app. It needs to read the
+   authenticated account and write Customers, Invoices and Invoice Items.
+   Put it in Vercel as a **sensitive, Production-only** variable named
+   `STRIPE_INVOICE_KEY`. Do not enable unrelated permissions.
+3. Deliver **live account** `invoice.paid` events to
+   `POST /api/webhook/stripe`. Keep the owner workspace behind its sign-in
+   protection. Use an isolated webhook ingress, or Vercel's documented
+   Protection Bypass for Automation where appropriate. A bypass secret in a
+   webhook URL is a credential; never share that URL or log its query string.
+   Save the event destination's signing secret as a separate sensitive
+   Production-only variable named `STRIPE_INVOICE_WEBHOOK_SECRET`.
+4. Set `STRIPE_INVOICING=live` and redeploy the reviewed portal. Confirm the
+   live account is ready using **Check live Stripe** on Billing and confirm
+   Stripe events can reach the signed endpoint.
+   Do not send a real invoice solely to verify access.
+
+The owner drafts in the portal. **Email invoice** finalizes the Stripe invoice
+without asking Stripe to send a second invoice email, then sends the hosted
+payment link through the existing studio mail connection. The portal sends
+USD amounts as entered; it does not calculate sales tax. If no due date is
+entered, Stripe uses 30 days. Once a Stripe attempt starts the invoice is
+locked, so a retry cannot change the amount or payee. If a Stripe attempt is
+older than 23 hours and never produced a saved link, reconcile the draft in
+Stripe before using a new portal invoice. A bounced or retried email should
+use the same existing link.
+
+The webhook checks the signed live event and matches the invoice, customer,
+currency and amount before marking the invoice paid and creating one editable
+receipt draft. Stripe-linked invoices paid by check or another method should
+be marked paid in Stripe to close the payment link. Existing manual invoices
+still support **Record payment** in the portal. This integration does not
+automatically handle refunds, disputes or recurring invoices.

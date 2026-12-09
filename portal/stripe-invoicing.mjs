@@ -1,0 +1,48 @@
+import Stripe from "stripe";
+
+// Stripe hosts checkout. This server never receives card or bank details.
+export function buildStripe(env, fetcher) {
+  const key = env.STRIPE_INVOICE_KEY || "";
+  const secret = env.STRIPE_INVOICE_WEBHOOK_SECRET || "";
+  const account = env.STRIPE_INVOICE_ACCOUNT || "";
+  if (env.STRIPE_INVOICING !== "live" || env.PORTAL_DEMO === "1" ||
+      !/^(rk|sk)_live_/.test(key) || !secret.startsWith("whsec_") || !/^acct_[A-Za-z0-9]+$/.test(account)) return null;
+  const stripe = new Stripe(key, {httpClient:Stripe.createFetchHttpClient(fetcher), timeout:5000, maxNetworkRetries:1});
+
+  // Stripe retains idempotency keys for at least 24 hours. The portal freezes
+  // the invoice and refuses to start an older unfinished attempt automatically.
+  async function check() {
+    const connected = await stripe.accounts.retrieve();
+    if (connected.id !== account || !connected.charges_enabled || !connected.payouts_enabled)
+      throw new Error("Stripe account not ready");
+  }
+  return {
+    check,
+    async prepare(doc) {
+      const request = suffix => ({idempotencyKey:"cortelis/" + doc.id + "/" + suffix});
+      await check();
+      const customer = await stripe.customers.create({name:doc.clientSnapshot.name, email:doc.clientSnapshot.email},request("customer"));
+      const started = Math.floor(doc.stripeStartedAt / 1000);
+      const due = doc.due ? Math.floor(Date.parse(doc.due + "T18:00:00Z") / 1000) : started + 30 * 86400;
+      const invoice = await stripe.invoices.create({
+        customer:customer.id, collection_method:"send_invoice", auto_advance:false, due_date:due, currency:"usd",
+        pending_invoice_items_behavior:"exclude", automatic_tax:{enabled:false},
+        metadata:{cortelis_document:doc.id}, description:"Cortelis Studio invoice " + doc.number,
+      },request("invoice"));
+      for (const [i,line] of doc.lines.entries()) {
+        await stripe.invoiceItems.create({customer:customer.id,invoice:invoice.id,currency:"usd",
+          amount:line.unitCents * line.quantity, description:line.quantity + " × " + line.description},request("item-" + i));
+      }
+      const saved = await stripe.invoices.finalizeInvoice(invoice.id,{auto_advance:false},request("finalize"));
+      const url = new URL(saved.hosted_invoice_url);
+      if (saved.livemode !== true || saved.total !== doc.totalCents || saved.currency !== "usd" ||
+          saved.customer !== customer.id || saved.status !== "open" ||
+          url.origin !== "https://invoice.stripe.com" || url.username || url.password)
+        throw new Error("Stripe invoice did not match the draft");
+      return {stripeInvoiceId:saved.id,stripeCustomerId:customer.id,stripeInvoiceUrl:url.href};
+    },
+    verify(raw,signature) {
+      return stripe.webhooks.constructEvent(raw,signature,secret);
+    },
+  };
+}

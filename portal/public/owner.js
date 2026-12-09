@@ -223,16 +223,16 @@ function billing() {
   const entries = documents.map(d=>[
     `<strong>${html(d.number || 'Draft')}</strong><span class="meta">${html(label(d.kind))}</span>`,
     html(cname(d.clientId)),html(d.paidOn ? fmtDate(d.paidOn) : d.due ? fmtDate(d.due) : (d.issuedAt ? fmtDate(d.issuedAt) : 'Not set')),money(d.totalCents),
-    pill(d.status)+(d.deliveryHold ? '<span class="meta">Check Gmail Sent</span>' : ''),
+    pill(d.status)+(d.stripeInvoiceUrl ? '<span class="meta">Stripe invoice</span>' : '')+(d.deliveryHold ? '<span class="meta">Check Gmail Sent</span>' : ''),
     `<div class="tools"><a class="button secondary small" href="/document/${encodeURIComponent(d.id)}" target="_blank" rel="noopener">View / print</a>
     ${d.deliveryHold
       ? actionButton('resolveSent','Confirm sent',d.id)+actionButton('resolveNotSent','Confirm not sent',d.id)
-      : `${d.status==='draft' ? (d.kind==='receipt' ? actionButton('editReceipt','Edit receipt draft',d.id)+actionButton('publishReceipt','Publish without email',d.id) : actionButton('editInvoice','Edit draft',d.id)+actionButton('publishInvoice','Publish without email',d.id)) : ''}
+      : `${d.status==='draft' ? (d.kind==='receipt' ? actionButton('editReceipt','Edit receipt draft',d.id)+actionButton('publishReceipt','Publish without email',d.id) : (d.stripeStartedAt ? '' : actionButton('editInvoice','Edit draft',d.id)+actionButton('publishInvoice','Publish without email',d.id))) : ''}
       ${d.status!=='void' && !d.mailId ? actionButton('sendDoc',d.kind==='receipt'?'Email receipt':'Email invoice',d.id) : ''}`}
-    ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold ? actionButton('payment','Record payment',d.id) : ''}</div>`,
+    ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold && !d.stripeStartedAt ? actionButton('payment','Record payment',d.id) : ''}</div>`,
   ]);
   const filters = `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
-  return head('Billing','Draft invoices, record payments you’ve received, and send receipts.',actionButton('newInvoice','Draft invoice','',''))+
+  return head('Billing','Draft invoices, record payments you’ve received, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeInvoicing ? actionButton('checkStripe','Check live Stripe','','') : ''))+
     `<section class="panel" aria-label="Billing documents">${filters}${entries.length?table(['Document','Client','Date','Total','Status','Actions'],entries):empty('No documents here','Draft an invoice to get started. A receipt is created after you record payment.')}</section>`;
 }
 function appointments() {
@@ -461,6 +461,11 @@ async function runCommand(command,id,button) {
       if (doc) confirmAction('publishInvoice',id,'Publish invoice',`Make this ${money(doc.totalCents)} invoice available in the client portal for ${cname(doc.clientId)}. No email is sent.`,'Publish invoice');
       break;
     }
+    case 'checkStripe': {
+      await mutate('checkStripe');
+      setNotice('Stripe confirmed the account is ready for payments and payouts. No charge or email was sent.');
+      break;
+    }
     case 'sendDoc': {
       const doc = record('documents',id);
       if (!doc) break;
@@ -468,7 +473,7 @@ async function runCommand(command,id,button) {
       const mode = String(state.data.mailMode||'').toLowerCase();
       if (mode === 'disabled') return setNotice('Live email is disabled. You can still publish the document to the portal.',true);
       const destination = mode === 'sandbox' ? 'Test email only. No message leaves the sandbox.' : 'This sends to the client’s billing address.';
-      confirmAction('sendDocument',id,`Email ${doc.kind==='receipt'?'receipt':'invoice'}`,`${c?.name || 'Client'} (${c?.email || 'no email'}) · ${money(doc.totalCents)}. ${destination}`,'Send email');
+      confirmAction('sendDocument',id,`Email ${doc.kind==='receipt'?'receipt':'invoice'}`,`${c?.name || 'Client'} (${c?.email || 'no email'}) · ${money(doc.totalCents)}. ${destination}${doc.kind==='invoice' && doc.status!=='paid' && (state.data.stripeInvoicing || doc.stripeInvoiceUrl) ? ' The email includes a Stripe payment link.' : ''}`,'Send email');
       break;
     }
     case 'confirmAppointment':

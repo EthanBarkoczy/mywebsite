@@ -238,7 +238,8 @@ export function buildMailer(env, fetcher = fetch, connect = vercelConnect) {
         doc.method && "Payment method: " + doc.method,
         doc.reference && "Payment reference: " + doc.reference,
         doc.notes && "Notes: " + doc.notes,
-      ] : [doc.due && "Due: " + doc.due, instructions];
+      ] : [doc.due && "Due: " + doc.due, doc.status !== "paid" && (doc.stripeInvoiceUrl
+        ? "Pay securely online: " + doc.stripeInvoiceUrl : instructions)];
       const text = [
         "Hi " + client.name + ",", "", "Your Cortelis Studio " + title.toLowerCase() + " " + doc.number + ":", "",
         lines, "Total: " + money(doc.totalCents) + " USD",

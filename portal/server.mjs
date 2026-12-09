@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { openPortalStorage } from "./portal-storage.mjs";
 import { buildMailer, GmailSetupError } from "./mail.mjs";
 import { documentHtml } from "./documents.mjs";
+import { buildStripe } from "./stripe-invoicing.mjs";
 import { checklistTemplates } from "./checklists.mjs";
 
 const derive = promisify(scrypt);
@@ -116,6 +117,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   const store = await openPortalStorage(env,pool);
   const { db, get, list, put, transaction, next, limited } = store;
   const mailer = buildMailer(env,fetcher,connect);
+  const stripe = buildStripe(env,fetcher);
   const issuer = { name:env.BUSINESS_NAME || "Cortelis Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
 
@@ -127,14 +129,14 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       env.MAIL_TRANSPORT === "gmail" || env.MAIL_TRANSPORT === "gmail-connect" || env.MAIL_TRANSPORT === "resend" ||
       (env.RESEND_API_KEY && env.MAIL_FROM) || env.RESEND_WEBHOOK_SECRET
     );
-    if (liveMailRequested) {
+    if (liveMailRequested || stripe) {
       const ownerAddress = existingOwner?.email || env.OWNER_EMAIL;
       const sampleAddress = !ownerAddress || /@(?:[^@]+\.)?(?:example\.com|example\.net|example\.org)$|\.(?:test|invalid|example|localhost)$/i.test(ownerAddress.trim());
       const samplePassword = existingOwner
         ? await correctPassword(DEMO_PASSWORD,existingOwner.password)
         : env.OWNER_PASSWORD === DEMO_PASSWORD;
       if (sampleAddress || samplePassword) {
-        throw new Error("Real mail cannot be enabled with a demo owner.");
+        throw new Error(stripe ? "Live payments cannot be enabled with a demo owner." : "Real mail cannot be enabled with a demo owner.");
       }
     }
     if (!existingOwner && env.OWNER_EMAIL && env.OWNER_PASSWORD) {
@@ -200,8 +202,8 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   }
   async function scoped(user) {
     if (user.role === "owner")
-      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)]]);
-    const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,...doc })=>doc);
+      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)]]);
+    const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,...doc })=>doc);
     const tickets = (await list("tickets",user.clientId));
     return {
       clients: [(await get("clients",user.clientId))],
@@ -241,6 +243,17 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     if (d.kind !== "receipt" || d.status !== "draft") fail(409,"Only a receipt draft can be published.");
     return (await put("documents",{...d,status:"ready",issuedAt:now()}));
   }
+  // Shared receipt workflow. Call inside a storage transaction so duplicate
+  // payment notifications cannot create a second receipt.
+  async function settleInvoice(d, paidOn, method, reference = "") {
+    const invoice = await put("documents",{...d,status:"paid",paidOn,issuedAt:d.issuedAt || now()});
+    const receipt = await put("documents",{clientId:d.clientId,kind:"receipt",
+      number:`REC-${String((await next("receipt"))).padStart(5,"0")}`,status:"draft",
+      lines:d.lines,totalCents:d.totalCents,issuedAt:null,paidOn,method,notes:"",reference,
+      invoiceId:d.id,invoiceNumber:d.number,clientSnapshot:d.clientSnapshot});
+    return {invoice,receipt};
+  }
+
   async function draftToSent(doc) {
     if (doc.kind !== "invoice" || doc.status !== "draft") fail(409,"Only draft invoices can be published.");
     return (await put("documents",{...doc,status:"sent",issuedAt:now()}));
@@ -390,9 +403,9 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         const totalCents = lines.reduce((sum,l)=>sum+l.quantity*l.unitCents,0);
         if (totalCents < 1 || totalCents > 100000000) fail(400,"Enter a total between $0.01 and $1,000,000.");
         const due = date(body.due,"Due date");
-        const old = body.id ? (await requireRecord("documents",body.id)) : null;
-        if (old && (old.kind !== "invoice" || old.status !== "draft" || old.deliveryHold)) fail(409,"Only an unsent draft can be edited.");
         return (await transaction(async () => {
+          const old = body.id ? await requireRecord("documents",body.id) : null;
+          if (old && (old.kind !== "invoice" || old.status !== "draft" || old.deliveryHold || old.stripeStartedAt)) fail(409,"Only an unsent draft can be edited.");
           const number = old?.number || `INV-${String((await next("invoice"))).padStart(5,"0")}`;
           return {document:(await put("documents",{...old,clientId:c.id,kind:"invoice",number,status:"draft",lines,totalCents,due,issuedAt:null,
             clientSnapshot:{name:c.name,email:c.email}}))};
@@ -402,6 +415,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         owner(user);
         const d = (await requireRecord("documents",body.id));
         if (d.deliveryHold) fail(409,"Resolve the email attempt before publishing.");
+        if (d.stripeStartedAt) fail(409,"Use Email invoice to finish this Stripe invoice.");
         return {document:(await draftToSent(d))};
       }
       case "saveReceipt": {
@@ -432,6 +446,14 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           mailId:"confirmed-in-sent-folder",status:d.status==="paid" ? "paid" : "sent",issuedAt:d.issuedAt || now()
         } : {})}))};
       }
+      case "checkStripe": {
+        owner(user);
+        if (!stripe) fail(503,"Live Stripe invoicing is not configured.");
+        if (await limited("stripe-check:"+user.id,12,60_000)) fail(429,"Try again in a minute.");
+        try { await stripe.check(); }
+        catch { fail(502,"Stripe did not confirm the account is ready for live payments and payouts. Check the key, account ID, and Stripe activation."); }
+        return {ready:true};
+      }
       case "sendDocument": {
         owner(user);
         if (mailer.mode === "disabled") fail(503,"Connect a verified email sender first, or publish without emailing.");
@@ -439,15 +461,42 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         // sees this row and cannot send the same document at the same time.
         const {doc,client} = await transaction(async () => {
           const doc = await requireRecord("documents",body.id);
+          if (doc.status === "void") fail(409,"A void document cannot be sent.");
           if (doc.mailId) fail(409,"This document has already been accepted by the mail provider.");
           if (doc.deliveryHold) fail(409,"An email attempt is in progress or needs review.");
           const client = await requireRecord("clients",doc.clientId);
           if (client.email !== doc.clientSnapshot?.email) fail(409,"The billing email changed. Review the document before sending it.");
-          await put("documents",{...doc,deliveryHold:true,deliveryAttemptAt:Date.now()});
-          return {doc,client};
+          const starting = stripe && doc.kind === "invoice" && doc.status !== "paid" && !doc.stripeInvoiceId;
+          if (doc.stripeStartedAt && !doc.stripeInvoiceId && !stripe) fail(503,"Reconnect Stripe before retrying this invoice.");
+          if (starting && (doc.totalCents < 50 || (!doc.stripeStartedAt && doc.due && doc.due <= studioDate())))
+            fail(400,"Stripe invoices must be at least $0.50 with a future due date or none.");
+          if (starting && doc.stripeStartedAt && Date.now() - doc.stripeStartedAt > 23 * 60 * 60_000)
+            fail(409,"Review the unfinished draft in Stripe before retrying. No duplicate invoice was created.");
+          const claimed = await put("documents",{...doc,deliveryHold:true,deliveryAttemptAt:Date.now(),
+            ...(starting ? {stripeStartedAt:doc.stripeStartedAt || Date.now()} : {})});
+          return {doc:claimed,client};
         });
+        let ready = doc;
         let result;
-        try { result = await mailer.send(doc,client,origin,issuer.instructions); }
+        if (doc.stripeStartedAt && !doc.stripeInvoiceId) {
+          try {
+            const payment = await stripe.prepare(doc);
+            ready = await transaction(async () => {
+              const latest = await requireRecord("documents",doc.id);
+              if (!latest.deliveryHold || latest.deliveryAttemptAt !== doc.deliveryAttemptAt) return null;
+              return put("documents",{...latest,...payment});
+            });
+          } catch {
+            await transaction(async () => {
+              const latest = await requireRecord("documents",doc.id);
+              if (latest.deliveryAttemptAt === doc.deliveryAttemptAt)
+                await put("documents",{...latest,deliveryHold:false,deliveryAttemptAt:null});
+            });
+            fail(502,"Stripe could not prepare the payment link. No email was sent. Check Stripe setup and retry.");
+          }
+          if (!ready) fail(409,"The send was already resolved. No email was sent from this attempt.");
+        }
+        try { result = await mailer.send(ready,client,origin,issuer.instructions); }
         catch (err) {
           await transaction(async () => {
             const latest = await requireRecord("documents",doc.id);
@@ -470,11 +519,8 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         return (await transaction(async () => {
           const d = (await requireRecord("documents",body.id));
           if (d.kind !== "invoice" || d.status !== "sent") fail(409,"Only a published, unpaid invoice can be marked paid.");
-          const invoice = (await put("documents",{...d,status:"paid"}));
-          const receipt = (await put("documents",{clientId:d.clientId,kind:"receipt",number:`REC-${String((await next("receipt"))).padStart(5,"0")}`,status:"draft",
-            lines:d.lines,totalCents:d.totalCents,issuedAt:null,paidOn,method,notes:"",reference:"",
-            invoiceId:d.id,invoiceNumber:d.number,clientSnapshot:d.clientSnapshot}));
-          return {invoice,receipt};
+          if (d.stripeStartedAt) fail(409,"Record outside payments on the Stripe invoice so its payment link closes.");
+          return settleInvoice(d,paidOn,method);
         }));
       }
       default: fail(400,"Unknown action.");
@@ -526,6 +572,33 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       if (req.method !== "POST") fail(405,"Method not allowed.");
 
       // Webhooks use their provider signature instead of browser cookies.
+      if (path === "/api/webhook/stripe") {
+        if (!stripe) fail(404,"Stripe invoicing is not configured.");
+        const raw = await rawBody(req);
+        let event;
+        try { event = stripe.verify(raw,req.headers["stripe-signature"]); }
+        catch { fail(400,"Invalid Stripe signature."); }
+        if (event.type !== "invoice.paid" || event.livemode !== true) return json(res,200,{ok:true});
+        const payment = event.data?.object;
+        const docId = payment?.metadata?.cortelis_document;
+        if (!docId || typeof docId !== "string") return json(res,200,{ok:true});
+        await transaction(async () => {
+          const d = await get("documents",docId);
+          if (!d || d.kind !== "invoice" || !d.stripeStartedAt) return;
+          // Retry if the event beat the first write. Never use a browser
+          // redirect or client-supplied status as evidence of payment.
+          if (!d.stripeInvoiceId) fail(409,"Awaiting invoice registration.");
+          if (payment.id !== d.stripeInvoiceId || payment.customer !== d.stripeCustomerId ||
+              payment.livemode !== true || payment.status !== "paid" || payment.currency !== "usd" ||
+              payment.amount_paid !== d.totalCents || payment.amount_remaining !== 0 || d.status === "paid") return;
+          const paidAt = new Date(Number(payment.status_transitions?.paid_at) * 1000);
+          if (!Number.isFinite(paidAt.getTime()) || paidAt.getTime() <= 0) fail(409,"Missing Stripe payment date.");
+          const paidOn = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Denver",year:"numeric",month:"2-digit",day:"2-digit"}).format(paidAt);
+          await settleInvoice(d,paidOn,"Recorded in Stripe",payment.id);
+        });
+        return json(res,200,{ok:true});
+      }
+
       if (path === "/api/webhook/resend") {
         const raw = await rawBody(req);
         let event;
