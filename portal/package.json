@@ -2,7 +2,18 @@
   "name": "cortelis-studio-portal",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
-  "scripts": { "start": "node --env-file-if-exists=.env server.mjs", "test": "node --test" },
-  "dependencies": { "svix": "^1.85.0" }
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "svix": "^1.85.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3"
+  }
 }

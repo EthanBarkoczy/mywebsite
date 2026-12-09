@@ -57,3 +57,24 @@ Use a second browser profile or a private window to sign in as a client while th
 - [Zendesk customer portal](https://support.zendesk.com/hc/en-us/articles/4408846805530-Submitting-and-tracking-requests-in-the-help-center-Customer-Portal): customers can submit, revisit and track requests.
 - [HoneyBook client portal](https://help.honeybook.com/en/articles/6428603-what-clients-can-see-and-do-in-the-client-portal): the client can see records relevant to them, not the owner's internal workspace.
 - [Stripe invoice lifecycle](https://docs.stripe.com/invoicing/overview): drafting, issuing and payment are separate events; a receipt should follow a recorded payment rather than replace the invoice.
+
+## Vercel/Postgres migration status
+
+The portal still boots on SQLite. The review branch now includes a tested
+Postgres schema and storage adapter; adding a Postgres URL alone does not switch
+the running app. No hosted database or Vercel project is needed to run the
+current sample portal.
+
+- `migrations/001-portal.sql` creates the initial records, account, session,
+  invoice-counter, and rate-limit tables. The Postgres adapter keeps a migration
+  ledger and uses a connection-specific transaction for updates involving
+  multiple records.
+- `npm test` runs the SQLite application suite and exercises the new database
+  schema and adapter against an isolated PGlite Postgres engine. This doesn't
+  yet test the portal HTTP routes against Postgres or prove parallel behavior
+  across Vercel instances.
+- Next: connect the async storage adapter to the portal HTTP handlers without
+  breaking the sample demo, add the Vercel entry point, and run the full
+  owner/client and billing suite against Postgres. Test cross-instance
+  payment, invitation, and outbound email deduplication before a hosted preview.
+  Keep real data, sending credentials, and paid provisioning out of this phase.
