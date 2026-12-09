@@ -232,7 +232,7 @@ function billing() {
     ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold && !d.stripeStartedAt ? actionButton('payment','Record payment',d.id) : ''}</div>`,
   ]);
   const filters = `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
-  return head('Billing','Draft invoices, record payments you’ve received, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeInvoicing ? actionButton('checkStripe','Check live Stripe','','') : ''))+
+  return head('Billing','Draft invoices, record payments you’ve received, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
     `<section class="panel" aria-label="Billing documents">${filters}${entries.length?table(['Document','Client','Date','Total','Status','Actions'],entries):empty('No documents here','Draft an invoice to get started. A receipt is created after you record payment.')}</section>`;
 }
 function appointments() {
@@ -462,8 +462,12 @@ async function runCommand(command,id,button) {
       break;
     }
     case 'checkStripe': {
-      await mutate('checkStripe');
-      setNotice('Stripe confirmed the account is ready for payments and payouts. No charge or email was sent.');
+      const stripe = await mutate('checkStripe');
+      const readiness = stripe.ready ? 'Stripe reports that charges and payouts are ready.' :
+        'Stripe reports charges ' + (stripe.chargesReady ? 'ready' : 'not ready') +
+        ' and payouts ' + (stripe.payoutsReady ? 'ready' : 'not ready') + '.';
+      setNotice('Connected to ' + stripe.account + '. ' + readiness +
+        (stripe.paymentsEnabled ? '' : ' Portal payments remain off.') + ' No charge or email was sent.');
       break;
     }
     case 'sendDoc': {

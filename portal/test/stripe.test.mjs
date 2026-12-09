@@ -111,3 +111,35 @@ test("The webhook stays disabled without complete live configuration", async () 
     assert.equal(result.status,404);
   } finally { await new Promise(resolve=>server.close(resolve)); }
 });
+
+test("Verify-only mode checks the real-account key without any Stripe write capability", async () => {
+  const calls=[];
+  const server=await makePortal({...options,STRIPE_INVOICING:"verify",STRIPE_INVOICE_WEBHOOK_SECRET:""},
+    async (url,request) => {
+      const {hostname,pathname}=new URL(url);
+      calls.push([hostname,pathname,request.method]);
+      if (hostname==="api.stripe.com" && pathname==="/v1/account" && request.method==="GET")
+        return Response.json({id:"acct_fixture",charges_enabled:true,payouts_enabled:false});
+      throw new Error("Unexpected provider call");
+    });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  try {
+    const base="http://127.0.0.1:"+server.address().port;
+    const request=(path,data,cookie) => fetch(base+path,{
+      method:data ? "POST" : "GET",headers:{"Content-Type":"application/json",...cookie&&{Cookie:cookie}},
+      ...data&&{body:JSON.stringify(data)},
+    });
+    const login=await request("/api/auth/login",{email:ownerEmail,password});
+    const cookie=login.headers.get("set-cookie").split(";")[0];
+    const data=await (await request("/api/data",null,cookie)).json();
+    assert.equal(data.stripeVerificationAvailable,true);
+    assert.equal(data.stripeInvoicing,false);
+    const anon=await request("/api/action",{action:"checkStripe"});
+    assert.equal(anon.status,401);
+    const check=await request("/api/action",{action:"checkStripe"},cookie);
+    assert.equal(check.status,200);
+    assert.deepEqual(await check.json(),{ok:true,account:"acct_fixture",chargesReady:true,payoutsReady:false,paymentsEnabled:false,ready:false});
+    assert.equal((await request("/api/webhook/stripe",{})).status,404);
+    assert.deepEqual(calls,[["api.stripe.com","/v1/account","GET"]]);
+  } finally { await new Promise(resolve=>server.close(resolve)); }
+});

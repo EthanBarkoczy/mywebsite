@@ -5,22 +5,27 @@ export function buildStripe(env, fetcher) {
   const key = env.STRIPE_INVOICE_KEY || "";
   const secret = env.STRIPE_INVOICE_WEBHOOK_SECRET || "";
   const account = env.STRIPE_INVOICE_ACCOUNT || "";
-  if (env.STRIPE_INVOICING !== "live" || env.PORTAL_DEMO === "1" ||
-      !/^(rk|sk)_live_/.test(key) || !secret.startsWith("whsec_") || !/^acct_[A-Za-z0-9]+$/.test(account)) return null;
+  const mode = env.STRIPE_INVOICING;
+  if (!["verify","live"].includes(mode) || env.PORTAL_DEMO === "1" || !/^(rk|sk)_live_/.test(key)) return null;
+  if (mode === "live" && (!secret.startsWith("whsec_") || !/^acct_[A-Za-z0-9]+$/.test(account))) return null;
   const stripe = new Stripe(key, {httpClient:Stripe.createFetchHttpClient(fetcher), timeout:5000, maxNetworkRetries:1});
 
   // Stripe retains idempotency keys for at least 24 hours. The portal freezes
   // the invoice and refuses to start an older unfinished attempt automatically.
   async function check() {
     const connected = await stripe.accounts.retrieve();
-    if (connected.id !== account || !connected.charges_enabled || !connected.payouts_enabled)
-      throw new Error("Stripe account not ready");
+    if (!/^acct_[A-Za-z0-9]+$/.test(connected.id) || (account && connected.id !== account))
+      throw new Error("Stripe account did not match");
+    return {account:connected.id,chargesReady:connected.charges_enabled === true,payoutsReady:connected.payouts_enabled === true};
   }
+  // Verify mode returns no write capability and cannot authorize a webhook.
+  if (mode === "verify") return {mode,check};
   return {
-    check,
+    mode,check,
     async prepare(doc) {
       const request = suffix => ({idempotencyKey:"cortelis/" + doc.id + "/" + suffix});
-      await check();
+      const verified = await check();
+      if (!verified.chargesReady || !verified.payoutsReady) throw new Error("Stripe account not ready");
       const customer = await stripe.customers.create({name:doc.clientSnapshot.name, email:doc.clientSnapshot.email},request("customer"));
       const started = Math.floor(doc.stripeStartedAt / 1000);
       const due = doc.due ? Math.floor(Date.parse(doc.due + "T18:00:00Z") / 1000) : started + 30 * 86400;

@@ -101,6 +101,12 @@ commercial use. Leave all Stripe variables unset in the demo, Preview and
 Development. Never place values in Git, browser JavaScript, chat, or the
 marketing site's settings.
 
+For non-commercial preparation, a private owner can set
+`STRIPE_INVOICING=verify` with the existing production secret key. **Check
+live Stripe** then makes only an account-read request; invoice creation and
+the Stripe webhook stay disabled. Check the displayed account ID and
+charges/payouts status in Billing. This does not verify webhook delivery.
+
 1. The owner activates their Stripe account and enters identity and payout
    information directly in Stripe. Copy the live account ID (`acct_…`) into
    `STRIPE_INVOICE_ACCOUNT` for the private workspace.

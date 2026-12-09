@@ -117,7 +117,8 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   const store = await openPortalStorage(env,pool);
   const { db, get, list, put, transaction, next, limited } = store;
   const mailer = buildMailer(env,fetcher,connect);
-  const stripe = buildStripe(env,fetcher);
+  const stripeConfig = buildStripe(env,fetcher);
+  const stripe = stripeConfig?.mode === "live" ? stripeConfig : null;
   const issuer = { name:env.BUSINESS_NAME || "Cortelis Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
 
@@ -129,14 +130,14 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       env.MAIL_TRANSPORT === "gmail" || env.MAIL_TRANSPORT === "gmail-connect" || env.MAIL_TRANSPORT === "resend" ||
       (env.RESEND_API_KEY && env.MAIL_FROM) || env.RESEND_WEBHOOK_SECRET
     );
-    if (liveMailRequested || stripe) {
+    if (liveMailRequested || stripeConfig) {
       const ownerAddress = existingOwner?.email || env.OWNER_EMAIL;
       const sampleAddress = !ownerAddress || /@(?:[^@]+\.)?(?:example\.com|example\.net|example\.org)$|\.(?:test|invalid|example|localhost)$/i.test(ownerAddress.trim());
       const samplePassword = existingOwner
         ? await correctPassword(DEMO_PASSWORD,existingOwner.password)
         : env.OWNER_PASSWORD === DEMO_PASSWORD;
       if (sampleAddress || samplePassword) {
-        throw new Error(stripe ? "Live payments cannot be enabled with a demo owner." : "Real mail cannot be enabled with a demo owner.");
+        throw new Error(stripeConfig ? "Live payments cannot be enabled with a demo owner." : "Real mail cannot be enabled with a demo owner.");
       }
     }
     if (!existingOwner && env.OWNER_EMAIL && env.OWNER_PASSWORD) {
@@ -202,7 +203,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   }
   async function scoped(user) {
     if (user.role === "owner")
-      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)]]);
+      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)]]);
     const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,...doc })=>doc);
     const tickets = (await list("tickets",user.clientId));
     return {
@@ -448,11 +449,14 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       }
       case "checkStripe": {
         owner(user);
-        if (!stripe) fail(503,"Live Stripe invoicing is not configured.");
+        if (!stripeConfig) fail(503,"Stripe verification is not configured.");
         if (await limited("stripe-check:"+user.id,12,60_000)) fail(429,"Try again in a minute.");
-        try { await stripe.check(); }
-        catch { fail(502,"Stripe did not confirm the account is ready for live payments and payouts. Check the key, account ID, and Stripe activation."); }
-        return {ready:true};
+        try {
+          const status = await stripeConfig.check();
+          return {...status,paymentsEnabled:Boolean(stripe),ready:status.chargesReady && status.payoutsReady};
+        } catch {
+          fail(502,"Could not check the live Stripe account. Check the key’s account access and the configured Stripe account ID.");
+        }
       }
       case "sendDocument": {
         owner(user);
