@@ -58,6 +58,8 @@ Add one complete article inside `.example-grid` in **both** Cortelis pages. Each
 </article>
 ~~~
 
+**To add a demo-to-contact link**, link to `../../contact.html?example=your-key` from the demo page. Add that same key and a friendly feature name to the map in `Littlestarter/project-inquiry.js`. Only that preset key is carried over, never anything typed into the demo. Without JavaScript, the link still opens the regular Contact page.
+
 A fourth card wraps to the next row automatically. The gallery is three columns wide, two at **920px** or below, and one at **560px** or below. Change those queries in `examples.css` if you want a different arrangement. To move a card, move the whole `<article>` rather than rearranging its inner tags. Home and Examples deliberately use ordinary HTML rather than a script or generator so that their content works even with JavaScript turned off. The tradeoff is updating the card in both places.
 
 ## Adjust the photo and gradients

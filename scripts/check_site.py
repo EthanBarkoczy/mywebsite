@@ -113,6 +113,18 @@ def main():
     if len(galleries) == 2 and galleries["index.html"] != galleries["examples.html"]:
         errors.append("Home and Examples list different concepts or use a different order")
 
+    # Keep the example-to-contact handoff working even when demo pages move.
+    inquiry_paths = {
+        "hedge/booking.html": "appointments",
+        "roofing/estimate.html": "estimates",
+        "landscaping/consultation.html": "consultations",
+    }
+    for demo, key in inquiry_paths.items():
+        page = pages.get(SITE / "examples" / demo)
+        link = f"../../contact.html?example={key}"
+        if not page or not any(url == link for _, url in page.references):
+            errors.append(f"examples/{demo}: missing follow-up link {link!r}")
+
     for error in errors:
         print(error)
     if errors:

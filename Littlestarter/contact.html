@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="style.css">
     <!-- defer lets the browser build the navbar before running its script. -->
     <script src="navigation.js" defer></script>
+    <script src="project-inquiry.js" defer></script>
     <title>Cortelis Studio | Contact</title>
 </head>
 <body>
@@ -40,8 +41,10 @@
                 <p class="eyebrow">Contact</p>
                 <h1>Let’s talk websites</h1>
                 <p>Tell me what you’d like your website to do better. If you already have a site, include the link. A few sentences are enough.</p>
+                <!-- A demo link can suggest a starting point. The default works without JavaScript. -->
+                <p id="inquiry-context" hidden></p>
                 <div class="hero-actions">
-                    <a class="button-link" href="mailto:ebark1313@gmail.com?subject=Website%20project%20inquiry">Email about your project</a>
+                    <a id="project-email" class="button-link" href="mailto:ebark1313@gmail.com?subject=Website%20project%20inquiry">Email about your project</a>
                     <a class="hero-link" href="#contact-section">See contact details</a>
                 </div>
             </div>
