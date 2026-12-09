@@ -111,19 +111,35 @@ function appointments() {
     (data.appointments.length ? '<ul class="rows">' + newest(data.appointments).map(appointmentRow).join('') + '</ul>' :
       empty('No appointments requested yet.')) + '</section></div>';
 }
+// Show the payment action only for issued, unpaid invoices with a Stripe-hosted URL.
+function invoicePaymentUrl(item, kind) {
+  if (kind !== 'invoice' || item.kind !== 'invoice' || item.status !== 'sent' ||
+      typeof item.stripeInvoiceUrl !== 'string') return '';
+  try {
+    const url = new URL(item.stripeInvoiceUrl);
+    return url.origin === 'https://invoice.stripe.com' && !url.username && !url.password ? url.href : '';
+  } catch {
+    return '';
+  }
+}
 function documentList(items, kind) {
-  return items.length ? '<ul class="rows">' + newest(items).map((item) =>
-    '<li><div class="row-head"><span class="row-heading">' + escape(item.number || kind) +
-    '</span><strong>' + amount(item.totalCents) + '</strong></div><div class="inline"><p class="meta">' +
-    escape(item.due && kind === 'invoice' && item.status !== 'paid' ? 'Due ' + date(item.due) : date(item.issuedAt)) +
-    '</p>' + pill(item.status) + '</div><p><a class="text-link" href="/document/' + escape(encodeURIComponent(item.id)) +
-    '">View ' + kind + ' ' + escape(item.number) + '</a></p></li>').join('') + '</ul>' :
-    empty('No ' + kind + 's yet.');
+  return items.length ? '<ul class="rows">' + newest(items).map((item) => {
+    const pay = invoicePaymentUrl(item, kind);
+    const invoiceNumber = escape(item.number);
+    return '<li><div class="row-head"><span class="row-heading">' + escape(item.number || kind) +
+      '</span><strong>' + amount(item.totalCents) + '</strong></div><div class="inline"><p class="meta">' +
+      escape(item.due && kind === 'invoice' && item.status !== 'paid' ? 'Due ' + date(item.due) : date(item.issuedAt)) +
+      '</p>' + pill(item.status) + '</div><div class="inline">' +
+      (pay ? '<a class="button primary" href="' + escape(pay) + '" rel="noreferrer" aria-label="Pay invoice ' +
+        invoiceNumber + ' on Stripe">Pay invoice</a>' : '') +
+      '<a class="text-link" href="/document/' + escape(encodeURIComponent(item.id)) +
+      '">View ' + kind + ' ' + invoiceNumber + '</a></div></li>';
+  }).join('') + '</ul>' : empty('No ' + kind + 's yet.');
 }
 function billing() {
   const invoices = data.documents.filter((item) => item.kind === 'invoice' && item.status !== 'draft');
   const receipts = data.documents.filter((item) => item.kind === 'receipt' && item.status !== 'draft');
-  return pageTitle('03 / Billing', 'Invoices &amp; receipts', 'Find your billing records and open a printable copy.') +
+  return pageTitle('03 / Billing', 'Invoices &amp; receipts', 'Pay eligible invoices securely on Stripe or open a printable copy of your records.') +
     '<div class="bill-grid"><section class="card"><p class="eyebrow">Payment requests</p><h2>Invoices</h2>' + documentList(invoices, 'invoice') +
     '</section><section class="card"><p class="eyebrow">Payment records</p><h2>Receipts</h2>' + documentList(receipts, 'receipt') + '</section></div>';
 }
