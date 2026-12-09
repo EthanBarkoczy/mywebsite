@@ -16,6 +16,23 @@ function mailbox(input, field) {
 }
 const headerText = value => String(value || "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
 const gmailUnknown = () => Object.assign(new Error("Gmail acceptance is unknown. Check Sent before retrying."), {uncertain:true});
+export class GmailSetupError extends Error {}
+
+// Only provider enums influence the message. Never show or log raw Google
+// responses: they can contain account details and request metadata.
+async function gmailRejected(response, details) {
+  const payload = details ?? await response.json().catch(() => null);
+  const reasons = [payload?.error?.errors,payload?.error?.details].flatMap(value => Array.isArray(value) ? value : []).map(item => item?.reason);
+  if (reasons.some(reason => ["SERVICE_DISABLED","accessNotConfigured"].includes(reason)))
+    return new GmailSetupError("Enable Gmail API in the Google Cloud project that created this connector’s Client ID, then retry.");
+  if (response.status === 401 || reasons.includes("ACCESS_TOKEN_SCOPE_INSUFFICIENT"))
+    return new GmailSetupError("Google rejected the current permission. Reconnect Gmail under Inbox with the send-only permission.");
+  if (response.status === 429 || reasons.some(reason => ["rateLimitExceeded","userRateLimitExceeded"].includes(reason)))
+    return new GmailSetupError("Gmail is limiting sends. Wait before trying again.");
+  if (response.status === 403 || response.status === 404)
+    return new GmailSetupError("Gmail denied access to the studio mailbox. Confirm you authorized the studio Gmail account and enabled Gmail API in its connector project.");
+  return new GmailSetupError("Gmail rejected the email (HTTP " + response.status + "). Check the recipient address and mail setup before retrying.");
+}
 
 // Encode UTF-8 mail subjects in RFC 2047 words: a character never straddles
 // encoded words, and continuation lines start with a folding space.
@@ -115,7 +132,7 @@ function makeGmailSender(env, fetcher, from, replyTo, connectAccess) {
     if (response.status >= 500 || (response.status < 400 && !response.ok)) throw gmailUnknown();
     if (!response.ok) {
       if (response.status === 401) { accessToken = undefined; expiresAt = 0; }
-      throw new Error("Gmail rejected the send (HTTP " + response.status + ").");
+      throw await gmailRejected(response);
     }
     let result;
     try { result = await response.json(); } catch { throw gmailUnknown(); }
@@ -145,8 +162,25 @@ export function buildMailer(env, fetcher = fetch, connect = vercelConnect) {
       return data.token;
     };
     gmailAuthorization = async (origin) => {
-      try { await getResponse(); return { connected:true }; }
+      let access;
+      try { access = await getResponse(); }
       catch (error) { if (!(error instanceof connect.UserAuthorizationRequiredError) && !(error instanceof connect.NoValidTokenError)) throw error; }
+      if (access) {
+        // Google requires a Message with recipient(s) to send anything.
+        // An empty object has no message, draft ID, or recipient. This
+        // lets the owner check for setup failures without issuing an invoice.
+        let probe;
+        try {
+          probe = await fetcher(GMAIL_API + encodeURIComponent(from) + "/messages/send", {
+            method:"POST",redirect:"error",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},
+            body:"{}",signal:AbortSignal.timeout(8000)
+          });
+        } catch { throw new GmailSetupError("Gmail did not respond to the setup check. No email was submitted."); }
+        const details = await probe.json().catch(() => null);
+        if (probe.status === 400 && details?.error?.status === "INVALID_ARGUMENT") return {connected:true};
+        if (!probe.ok) throw await gmailRejected(probe,details || {});
+        throw new GmailSetupError("Gmail returned an unexpected response to the setup check.");
+      }
       const consent = await connect.startAuthorization(connector,params(),{callbackUrl:origin+"/owner#inbox",expiresInMs:15*60_000});
       const target = new URL(consent.url);
       if (target.protocol !== "https:" || !["connect.vercel.com","vercel.com"].includes(target.hostname) || target.username || target.password)
@@ -155,7 +189,7 @@ export function buildMailer(env, fetcher = fetch, connect = vercelConnect) {
     };
     gmail = makeGmailSender(env,fetcher,from,replyTo,async () => {
       try { return await getResponse(); }
-      catch { throw new Error("Gmail is not ready to send. Use Connect Gmail in your inbox before retrying."); }
+      catch { throw new GmailSetupError("Gmail is not ready to send. Use Connect Gmail in your inbox before retrying."); }
     });
     transport = "gmail";
   } else if (selected === "gmail" && env.GMAIL_FROM && env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REFRESH_TOKEN) {

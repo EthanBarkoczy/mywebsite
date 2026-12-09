@@ -368,7 +368,7 @@ async function runCommand(command,id,button) {
   switch (command) {
     case 'connectGmail': {
       const result = await api('/api/email/gmail-connect',{});
-      if (result.connected) { setNotice('Gmail sending is authorized. Incoming forwarding is separate.'); break; }
+      if (result.connected) { setNotice('Gmail passed the setup check. No email was sent.'); break; }
       const target = new URL(result.authorizationUrl);
       if (target.protocol !== 'https:' || !['connect.vercel.com','vercel.com'].includes(target.hostname))
         throw new Error('Unexpected Gmail authorization link.');

@@ -78,7 +78,11 @@ test("The Gmail consent endpoint is owner-only, same-origin, and never returns a
     OWNER_EMAIL:email,OWNER_PASSWORD:password,MAIL_TRANSPORT:"gmail-connect",
     GMAIL_FROM:"studio-example@gmail.com",GMAIL_CONNECTOR:"google/cortelis-workspace"};
   let calls=0;
-  const app=await start(createHostedPortal(settings,fetch,{pool:db.pool,connect:{
+  const confirmNoMail=async (url,request)=>{
+    assert.equal(request.body,"{}");
+    return Response.json({error:{status:"INVALID_ARGUMENT"}},{status:400});
+  };
+  const app=await start(createHostedPortal(settings,confirmNoMail,{pool:db.pool,connect:{
     async getTokenResponse(){++calls;return {token:"must-not-leave-server"};},
   }}));
   const post=(path,body,cookie,from=origin)=>fetch(app.base+path,{method:"POST",

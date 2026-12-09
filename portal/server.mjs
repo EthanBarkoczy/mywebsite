@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { extname } from "node:path";
 import { readFileSync } from "node:fs";
 import { openPortalStorage } from "./portal-storage.mjs";
-import { buildMailer } from "./mail.mjs";
+import { buildMailer, GmailSetupError } from "./mail.mjs";
 import { documentHtml } from "./documents.mjs";
 import { checklistTemplates } from "./checklists.mjs";
 
@@ -361,7 +361,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         catch (err) {
           if (err.uncertain) fail(502,"The sender did not confirm acceptance. Check sent mail before replying again.");
           await db.run("DELETE FROM records WHERE kind='mailHolds' AND id=?",key);
-          fail(502,"The email provider did not accept the reply. Check mail setup and retry.");
+          fail(502,err instanceof GmailSetupError ? err.message : "The email provider did not accept the reply. Check mail setup and retry.");
         }
         await transaction(async () => {
           await put("messages",{clientId:t.clientId,ticketId:t.id,body:text,author:user.name,internal:true,deliveryKey:key});
@@ -454,7 +454,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
             await put("documents",{...latest,deliveryHold:Boolean(err.uncertain),deliveryAttemptAt:null});
           });
           if (err.uncertain) fail(502,"Gmail did not confirm the result. Check Gmail Sent before retrying.");
-          fail(502,"The email provider did not accept this send. Check mail setup and retry.");
+          fail(502,err instanceof GmailSetupError ? err.message : "The email provider did not accept this send. Check mail setup and retry.");
         }
         return transaction(async () => {
           const latest = await requireRecord("documents",doc.id);
@@ -604,7 +604,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         if (await limited("gmail-connect:"+user.id,10,600_000)) fail(429,"Too many connection attempts. Try again later.");
         let status;
         try { status = await mailer.gmailAuthorization(origin); }
-        catch { fail(502,"Could not check the Gmail connection. Verify the connector settings in Vercel and try again."); }
+        catch (error) { fail(502,error instanceof GmailSetupError ? error.message : "Could not check the Gmail connection. Verify the connector settings in Vercel and try again."); }
         return json(res,200,status);
       }
       if (path === "/api/action") {

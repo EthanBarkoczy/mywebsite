@@ -30,7 +30,7 @@ function decode(raw) {
 test("Connect authorizes only Gmail send for the fixed studio mailbox; it does not send during authorization", async () => {
   const config={...env,MAIL_TRANSPORT:"gmail-connect",GMAIL_CONNECTOR:"google/cortelis-workspace"};
   const expected={subject:{type:"user",id:"studio-gmail:studio-example@gmail.com"},scopes:[scope]};
-  let grants=null, sends=0;
+  let grants=null, sends=0, apiEnabled=true;
   const agent={
     UserAuthorizationRequiredError,NoValidTokenError,
     async getTokenResponse(uid,params) {
@@ -49,6 +49,11 @@ test("Connect authorizes only Gmail send for the fixed studio mailbox; it does n
   const mailer=buildMailer(config,async(url,req)=>{
     assert.equal(url,"https://gmail.googleapis.com/gmail/v1/users/studio-example%40gmail.com/messages/send");
     assert.equal(req.headers.Authorization,"Bearer short-lived-test-token");
+    if (req.body === "{}") {
+      return apiEnabled
+        ? Response.json({error:{status:"INVALID_ARGUMENT"}},{status:400})
+        : Response.json({error:{details:[{reason:"SERVICE_DISABLED"}],message:"never expose this"}},{status:403});
+    }
     ++sends;
     return Response.json({id:"ready"});
   },agent);
@@ -59,6 +64,10 @@ test("Connect authorizes only Gmail send for the fixed studio mailbox; it does n
   await assert.rejects(mailer.send(doc,client,origin),/Gmail is not ready/);
   assert.equal(sends,0);
   grants=scope;
+  apiEnabled=false;
+  await assert.rejects(mailer.gmailAuthorization(origin),/Enable Gmail API/);
+  assert.equal(sends,0);
+  apiEnabled=true;
   assert.deepEqual(await mailer.gmailAuthorization(origin),{connected:true});
   assert.equal(sends,0);
   assert.deepEqual(await mailer.send(doc,client,origin),{id:"ready"});
