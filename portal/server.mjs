@@ -11,6 +11,7 @@ import { checklistTemplates } from "./checklists.mjs";
 
 const derive = promisify(scrypt);
 const DAY = 86400000;
+const DEMO_PASSWORD = "Cortelis-sample-2026";
 const now = () => new Date().toISOString();
 const studioDate = () => new Intl.DateTimeFormat("sv-SE", {timeZone:"America/Denver",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -119,7 +120,23 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
 
   try {
-    const existingOwner = (await db.get("SELECT id FROM users WHERE role='owner'"));
+    const existingOwner = (await db.get("SELECT email,password FROM users WHERE role='owner'"));
+    // Any live mail settings require a private owner. In particular, adding
+    // provider secrets to the hosted sample project must not enable its inbox.
+    const liveMailRequested = production && Boolean(
+      env.MAIL_TRANSPORT === "gmail" || env.MAIL_TRANSPORT === "resend" ||
+      (env.RESEND_API_KEY && env.MAIL_FROM) || env.RESEND_WEBHOOK_SECRET
+    );
+    if (liveMailRequested) {
+      const ownerAddress = existingOwner?.email || env.OWNER_EMAIL;
+      const sampleAddress = !ownerAddress || /@(?:[^@]+\.)?(?:example\.com|example\.net|example\.org)$|\.(?:test|invalid|example|localhost)$/i.test(ownerAddress.trim());
+      const samplePassword = existingOwner
+        ? await correctPassword(DEMO_PASSWORD,existingOwner.password)
+        : env.OWNER_PASSWORD === DEMO_PASSWORD;
+      if (sampleAddress || samplePassword) {
+        throw new Error("Real mail cannot be enabled with a demo owner.");
+      }
+    }
     if (!existingOwner && env.OWNER_EMAIL && env.OWNER_PASSWORD) {
       (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?) ON CONFLICT DO NOTHING",randomUUID(),email(env.OWNER_EMAIL),
         env.OWNER_NAME || "Studio owner",await hashedPassword(password(env.OWNER_PASSWORD))));
@@ -133,7 +150,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   }
   async function seedDemo() {
     if ((await db.get("SELECT id FROM users WHERE role='owner'")) || (await list("clients")).length) return;
-    const pw = await hashedPassword("Cortelis-sample-2026");
+    const pw = await hashedPassword(DEMO_PASSWORD);
     (await transaction(async () => {
       if (await db.get("SELECT id FROM users WHERE role='owner'")) return;
       (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?)",randomUUID(),"owner@example.test","Cortelis Studio",pw));

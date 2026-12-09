@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHostedPortal } from "../index.mjs";
+import { makePortalHandler } from "../server.mjs";
 import { disposablePostgres } from "../test-support/postgres.mjs";
 
 async function start(app) {
@@ -39,6 +40,31 @@ test("Hosted Express entry uses Postgres and a secure owner login", async () => 
   } finally {
     await close(first.server);
     if(next)await close(next.server);
+    await db.close();
+  }
+});
+
+test("A hosted sample owner cannot be used to enable real mail", async () => {
+  const shared={NODE_ENV:"production",PORTAL_ORIGIN:"https://portal.example.test",DATABASE_URL:"postgresql://fixture.invalid/sample"};
+  const sample={...shared,OWNER_EMAIL:"owner@example.test",OWNER_PASSWORD:"Cortelis-sample-2026"};
+  const db=disposablePostgres();
+  try {
+    await assert.rejects(makePortalHandler({...sample,MAIL_TRANSPORT:"gmail"},fetch,{pool:db.pool}),/Real mail cannot/);
+    await makePortalHandler(sample,fetch,{pool:db.pool});
+    await assert.rejects(makePortalHandler({...shared,OWNER_EMAIL:"owner@cortelis.example.biz",
+      OWNER_PASSWORD:"unique-fixture-not-the-sample",RESEND_WEBHOOK_SECRET:"fixture"},fetch,{pool:db.pool}),/Real mail cannot/);
+  } finally {
+    await db.close();
+  }
+});
+
+test("A fresh hosted database can enable mail with its own private owner", async () => {
+  const db=disposablePostgres();
+  try {
+    await makePortalHandler({NODE_ENV:"production",PORTAL_ORIGIN:"https://portal.example.test",
+      DATABASE_URL:"postgresql://fixture.invalid/fresh",OWNER_EMAIL:"owner@cortelis.example.biz",
+      OWNER_PASSWORD:"unique-fixture-not-the-sample",RESEND_WEBHOOK_SECRET:"fixture"},fetch,{pool:db.pool});
+  } finally {
     await db.close();
   }
 });
