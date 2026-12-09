@@ -68,3 +68,35 @@ test("A fresh hosted database can enable mail with its own private owner", async
     await db.close();
   }
 });
+
+test("The Gmail consent endpoint is owner-only, same-origin, and never returns a provider token", async () => {
+  const db=disposablePostgres();
+  const origin="https://portal.example.test";
+  const email="owner@cortelis.example.biz";
+  const password="fixture-private-owner-password";
+  const settings={PORTAL_ORIGIN:origin,DATABASE_URL:"postgresql://fixture.invalid/fresh",
+    OWNER_EMAIL:email,OWNER_PASSWORD:password,MAIL_TRANSPORT:"gmail-connect",
+    GMAIL_FROM:"studio-example@gmail.com",GMAIL_CONNECTOR:"google/cortelis-workspace"};
+  let calls=0;
+  const app=await start(createHostedPortal(settings,fetch,{pool:db.pool,connect:{
+    async getTokenResponse(){++calls;return {token:"must-not-leave-server"};},
+  }}));
+  const post=(path,body,cookie,from=origin)=>fetch(app.base+path,{method:"POST",
+    headers:{"Content-Type":"application/json",Origin:from,...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
+  try {
+    const route="/api/email/gmail-connect";
+    assert.equal((await post(route,{})).status,401);
+    const signin=await post("/api/auth/login",{email,password});
+    assert.equal(signin.status,200);
+    const session=signin.headers.get("set-cookie").split(";")[0];
+    assert.equal((await post(route,{},session,"https://untrusted.invalid")).status,403);
+    assert.equal(calls,0);
+    const result=await post(route,{scope:"forged",subject:"forged"},session);
+    assert.equal(result.status,200);
+    assert.deepEqual(await result.json(),{connected:true});
+    assert.equal(calls,1);
+  } finally {
+    await close(app.server);
+    await db.close();
+  }
+});

@@ -17,7 +17,7 @@ const pretty = {
 };
 const state = {
   tab:'overview', ticketId:null, inboxFilter:'active', clientFilter:'', documentsFilter:'', checklistFilter:'all', workClient:'',
-  user:null, data:{clients:[], tickets:[], messages:[], tasks:[], appointments:[], documents:[], mailMode:''},
+  user:null, data:{clients:[], tickets:[], messages:[], tasks:[], appointments:[], documents:[], mailMode:'',gmailConnectAvailable:false},
 };
 let noticeTimer;
 const html = (value = '') => String(value ?? '').replace(/[&<>"']/g, a => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[a]);
@@ -94,7 +94,7 @@ function linkedTicketLink(task) {
 }
 async function load() {
   const response = await api('/api/data');
-  for (const key of Object.keys(state.data)) state.data[key] = key === 'mailMode' ? response[key] : getArray(response[key]);
+  for (const key of Object.keys(state.data)) state.data[key] = key === 'mailMode' || key === 'gmailConnectAvailable' ? response[key] : getArray(response[key]);
 }
 function currentTab() {
   state.tab = currentHash();
@@ -149,7 +149,8 @@ function inbox() {
     : '<p class="mail-note">Live email is not connected. Portal tickets still work.</p>';
   const filters = `<div class="filter-bar"><label>Filter requests<select id="inbox-filter">${[['active','Active'],['all','All requests'],['open','Open'],['waiting','Waiting'],['closed','Closed']].map(([x,v])=>option(x,v,state.inboxFilter)).join('')}</select></label></div>`;
   const items = list.length ? `<ul class="list">${list.map(t=>`<li><button class="row ticket-pick" data-command="selectTicket" data-id="${html(t.id)}" aria-pressed="${String(t.id) === String(state.ticketId)}"><div class="row-main"><strong>${html(t.subject)}</strong><span class="meta">${html([client(t.clientId)?.name || t.from || 'Unassigned',label(t.source)].filter(Boolean).join(' · '))}</span></div>${pill(t.status)}</button></li>`).join('')}</ul>` : empty('No requests here','Try a different filter or wait for a new message.');
-  return head('Inbox','Questions from the client portal and email belong in one queue.') + mail + `<div class="inbox-grid"><section class="panel" aria-label="Ticket queue">${filters}${items}</section><section id="ticket-detail" class="panel ticket-content" aria-label="Selected ticket">${ticketDetail(found)}</section></div>`;
+  const connect = state.data.gmailConnectAvailable ? actionButton('connectGmail','Connect or check Gmail sending') : '';
+  return head('Inbox','Questions from the client portal and email belong in one queue.',connect) + mail + `<div class="inbox-grid"><section class="panel" aria-label="Ticket queue">${filters}${items}</section><section id="ticket-detail" class="panel ticket-content" aria-label="Selected ticket">${ticketDetail(found)}</section></div>`;
 }
 function ticketDetail(t) {
   if (!t) return empty('No ticket selected','Select a request to read the conversation.');
@@ -365,6 +366,15 @@ function receiptForm(doc) {
 }
 async function runCommand(command,id,button) {
   switch (command) {
+    case 'connectGmail': {
+      const result = await api('/api/email/gmail-connect',{});
+      if (result.connected) { setNotice('Gmail sending is authorized. Incoming forwarding is separate.'); break; }
+      const target = new URL(result.authorizationUrl);
+      if (target.protocol !== 'https:' || !['connect.vercel.com','vercel.com'].includes(target.hostname))
+        throw new Error('Unexpected Gmail authorization link.');
+      location.assign(target.href);
+      break;
+    }
     case 'selectTicket': {
       state.ticketId = id;
       if (ticketRouteId() && ticketRouteId() !== id) history.replaceState(null,'','#inbox');

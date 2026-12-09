@@ -1,4 +1,5 @@
 import { Webhook } from "svix";
+import * as vercelConnect from "@vercel/connect";
 import { money } from "./documents.mjs";
 
 const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
@@ -52,7 +53,7 @@ function gmailMime(message, from, replyTo) {
   return Buffer.from(headers.join("\r\n") + "\r\n\r\n" + body + "\r\n").toString("base64url");
 }
 
-function makeGmailSender(env, fetcher, from, replyTo) {
+function makeGmailSender(env, fetcher, from, replyTo, connectAccess) {
   let accessToken;
   let expiresAt = 0;
   let refreshing;
@@ -89,6 +90,7 @@ function makeGmailSender(env, fetcher, from, replyTo) {
     return accessToken;
   }
   async function getToken() {
+    if (connectAccess) return connectAccess();
     if (accessToken && Date.now() < expiresAt) return accessToken;
     if (!refreshing) refreshing = refreshToken().finally(() => { refreshing = undefined; });
     return refreshing;
@@ -122,12 +124,41 @@ function makeGmailSender(env, fetcher, from, replyTo) {
   };
 }
 
-export function buildMailer(env, fetcher = fetch) {
+export function buildMailer(env, fetcher = fetch, connect = vercelConnect) {
   const selected = env.MAIL_TRANSPORT || (env.RESEND_API_KEY && env.MAIL_FROM ? "resend" : "");
   let transport = "none";
   let gmail;
+  let gmailAuthorization;
   const replyTo = env.MAIL_REPLY_TO ? mailbox(env.MAIL_REPLY_TO, "MAIL_REPLY_TO") : "";
-  if (selected === "gmail" && env.GMAIL_FROM && env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REFRESH_TOKEN) {
+  if (selected === "gmail-connect" && env.GMAIL_FROM && /^google\/[\w-]+$/.test(env.GMAIL_CONNECTOR || "")) {
+    const from = mailbox(env.GMAIL_FROM, "GMAIL_FROM");
+    const connector = env.GMAIL_CONNECTOR;
+    // One configured studio mailbox. Neither the account nor the OAuth scope
+    // can be chosen by client requests, ticket content, or UI parameters.
+    const params = () => ({subject:{type:"user",id:"studio-gmail:"+from.toLowerCase()},scopes:[GMAIL_SEND_SCOPE]});
+    const getResponse = async () => {
+      const data = await connect.getTokenResponse(connector,params());
+      const declared = data.metadata?.scope;
+      if (typeof declared === "string" && declared.trim() !== GMAIL_SEND_SCOPE)
+        throw new Error("Reconnect Gmail with only the send permission.");
+      if (typeof data.token !== "string" || !data.token) throw new Error("Gmail authorization did not return a token.");
+      return data.token;
+    };
+    gmailAuthorization = async (origin) => {
+      try { await getResponse(); return { connected:true }; }
+      catch (error) { if (!(error instanceof connect.UserAuthorizationRequiredError) && !(error instanceof connect.NoValidTokenError)) throw error; }
+      const consent = await connect.startAuthorization(connector,params(),{callbackUrl:origin+"/owner#inbox",expiresInMs:15*60_000});
+      const target = new URL(consent.url);
+      if (target.protocol !== "https:" || !["connect.vercel.com","vercel.com"].includes(target.hostname) || target.username || target.password)
+        throw new Error("Unexpected Gmail consent destination.");
+      return { connected:false, authorizationUrl:target.href };
+    };
+    gmail = makeGmailSender(env,fetcher,from,replyTo,async () => {
+      try { return await getResponse(); }
+      catch { throw new Error("Gmail is not ready to send. Use Connect Gmail in your inbox before retrying."); }
+    });
+    transport = "gmail";
+  } else if (selected === "gmail" && env.GMAIL_FROM && env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REFRESH_TOKEN) {
     const from = mailbox(env.GMAIL_FROM, "GMAIL_FROM");
     gmail = makeGmailSender(env, fetcher, from, replyTo);
     transport = "gmail";
@@ -160,6 +191,7 @@ export function buildMailer(env, fetcher = fetch) {
   return {
     mode,
     transport,
+    gmailAuthorization,
     async send(doc, client, origin, instructions) {
       if (mode === "disabled") throw new Error("Connect a verified sender before sending documents.");
       if (mode === "sandbox") return { id: "sandbox-" + doc.id };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildMailer } from "../mail.mjs";
+import { UserAuthorizationRequiredError, NoValidTokenError } from "@vercel/connect";
 
 const scope = "https://www.googleapis.com/auth/gmail.send";
 const env = {
@@ -25,6 +26,44 @@ function decode(raw) {
   const [header, body] = Buffer.from(raw,"base64url").toString().split("\r\n\r\n");
   return {header, body:Buffer.from(body,"base64").toString()};
 }
+
+test("Connect authorizes only Gmail send for the fixed studio mailbox; it does not send during authorization", async () => {
+  const config={...env,MAIL_TRANSPORT:"gmail-connect",GMAIL_CONNECTOR:"google/cortelis-workspace"};
+  const expected={subject:{type:"user",id:"studio-gmail:studio-example@gmail.com"},scopes:[scope]};
+  let grants=null, sends=0;
+  const agent={
+    UserAuthorizationRequiredError,NoValidTokenError,
+    async getTokenResponse(uid,params) {
+      assert.equal(uid,config.GMAIL_CONNECTOR);
+      assert.deepEqual(params,expected);
+      if (!grants) throw new UserAuthorizationRequiredError("unauthorized");
+      return {token:"short-lived-test-token",metadata:{scope:grants}};
+    },
+    async startAuthorization(uid,params,{callbackUrl}) {
+      assert.equal(uid,config.GMAIL_CONNECTOR);
+      assert.deepEqual(params,expected);
+      assert.equal(callbackUrl,origin+"/owner#inbox");
+      return {url:"https://connect.vercel.com/authorize?request=test"};
+    },
+  };
+  const mailer=buildMailer(config,async(url,req)=>{
+    assert.equal(url,"https://gmail.googleapis.com/gmail/v1/users/studio-example%40gmail.com/messages/send");
+    assert.equal(req.headers.Authorization,"Bearer short-lived-test-token");
+    ++sends;
+    return Response.json({id:"ready"});
+  },agent);
+  assert.deepEqual(await mailer.gmailAuthorization(origin),{connected:false,authorizationUrl:"https://connect.vercel.com/authorize?request=test"});
+  await assert.rejects(mailer.send(doc,client,origin),/Gmail is not ready/);
+  grants=scope+" https://www.googleapis.com/auth/gmail.readonly";
+  await assert.rejects(mailer.gmailAuthorization(origin),/only the send permission/);
+  await assert.rejects(mailer.send(doc,client,origin),/Gmail is not ready/);
+  assert.equal(sends,0);
+  grants=scope;
+  assert.deepEqual(await mailer.gmailAuthorization(origin),{connected:true});
+  assert.equal(sends,0);
+  assert.deepEqual(await mailer.send(doc,client,origin),{id:"ready"});
+  assert.equal(sends,1);
+});
 
 test("Gmail uses only token refresh and addressed send; receipt data and identity survive MIME", async () => {
   const calls = [];

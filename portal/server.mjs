@@ -104,7 +104,7 @@ const assets = new Map([
 const assetTypes = { ".html":"text/html; charset=utf-8", ".js":"text/javascript; charset=utf-8", ".css":"text/css; charset=utf-8" };
 const asset = name => assets.get(name);
 
-export async function makePortalHandler(env = process.env, fetcher = fetch, {pool} = {}) {
+export async function makePortalHandler(env = process.env, fetcher = fetch, {pool,connect} = {}) {
   const production = env.NODE_ENV === "production";
   const port = Number(env.PORT || 4317);
   const origin = new URL(env.PORTAL_ORIGIN || `http://localhost:${port}`).origin;
@@ -115,7 +115,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     throw new Error("Production requires PORTAL_ORIGIN with HTTPS, persistent storage, and demo mode off.");
   const store = await openPortalStorage(env,pool);
   const { db, get, list, put, transaction, next, limited } = store;
-  const mailer = buildMailer(env,fetcher);
+  const mailer = buildMailer(env,fetcher,connect);
   const issuer = { name:env.BUSINESS_NAME || "Cortelis Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
 
@@ -124,7 +124,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     // Any live mail settings require a private owner. In particular, adding
     // provider secrets to the hosted sample project must not enable its inbox.
     const liveMailRequested = production && Boolean(
-      env.MAIL_TRANSPORT === "gmail" || env.MAIL_TRANSPORT === "resend" ||
+      env.MAIL_TRANSPORT === "gmail" || env.MAIL_TRANSPORT === "gmail-connect" || env.MAIL_TRANSPORT === "resend" ||
       (env.RESEND_API_KEY && env.MAIL_FROM) || env.RESEND_WEBHOOK_SECRET
     );
     if (liveMailRequested) {
@@ -200,7 +200,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   }
   async function scoped(user) {
     if (user.role === "owner")
-      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode]]);
+      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)]]);
     const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,...doc })=>doc);
     const tickets = (await list("tickets",user.clientId));
     return {
@@ -596,6 +596,16 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         if (value) (await db.run("DELETE FROM sessions WHERE token=?",hash(value)));
         sessionCookie(res,"",0);
         return json(res,200,{ok:true});
+      }
+      if (path === "/api/email/gmail-connect") {
+        if (!user) fail(401,"Sign in first.");
+        owner(user);
+        if (!mailer.gmailAuthorization) fail(404,"Gmail Connect is not configured.");
+        if (await limited("gmail-connect:"+user.id,10,600_000)) fail(429,"Too many connection attempts. Try again later.");
+        let status;
+        try { status = await mailer.gmailAuthorization(origin); }
+        catch { fail(502,"Could not check the Gmail connection. Verify the connector settings in Vercel and try again."); }
+        return json(res,200,status);
       }
       if (path === "/api/action") {
         if (!user) fail(401,"Sign in first.");
