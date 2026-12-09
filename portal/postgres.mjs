@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 
 // Keep migration IDs immutable. New schema changes get a new numbered file.
-const migrations = [[1, new URL("./migrations/001-portal.sql", import.meta.url)]];
+const migrations = [[1, readFileSync(new URL("./migrations/001-portal.sql",import.meta.url),"utf8")]];
 const connection = new AsyncLocalStorage();
 const lockNamespace = 48823;
 const schemaLock = 1;
@@ -48,9 +48,9 @@ export async function migratePortal(pool) {
     if ([...applied].some(version=>!migrations.some(([known])=>known===version))) {
       throw new Error("Database schema is newer than this portal build.");
     }
-    for (const [version, file] of migrations) {
+    for (const [version, sql] of migrations) {
       if (applied.has(version)) continue;
-      await client.query(readFileSync(file,"utf8"));
+      await client.query(sql);
       await client.query("INSERT INTO portal_schema(version) VALUES ($1)",[version]);
     }
   });
@@ -63,7 +63,8 @@ export function postgresStorage(pool) {
   };
   const first = async (sql,values) => (await query(sql,values)).rows[0];
   async function transaction(fn) {
-    if (connection.getStore()?.pool === pool) throw new Error("Pass the existing transaction instead of nesting one.");
+    // Higher-level actions may call an operation that is also atomic on its own.
+    if (connection.getStore()?.pool === pool) return fn();
     return withTransaction(pool, async (client) => {
       // The owner workflow performs short read-check-write transactions.
       // Serialize these across function instances, never during external mail calls.
@@ -96,6 +97,7 @@ export function postgresStorage(pool) {
   }
   async function limited(key,max,duration) {
     const now = Date.now();
+    if (key === "global-login") await query("DELETE FROM limits WHERE expires<=$1",[now]);
     const result = await first(`INSERT INTO limits AS l VALUES ($1,1,$2)
       ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN l.expires<=$3 THEN 1 ELSE l.hits+1 END,
       expires=CASE WHEN l.expires<=$3 THEN excluded.expires ELSE l.expires END RETURNING hits`,[key,now+duration,now]);

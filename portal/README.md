@@ -30,13 +30,13 @@ Use a second browser profile or a private window to sign in as a client while th
 4. **Billing:** Draft an itemized invoice, preview it, then publish it to the portal or email it. After receiving the full payment separately, record the payment to create a numbered **private receipt draft**. Review or edit the date, method, reference and note, then publish it or email it. The amount and source invoice stay locked. The browser's print dialog can save a PDF. There is no card processing or automatic subscription billing.
 5. **Email:** Billing and support email can send via the authorized studio Gmail account or a verified Resend sender. The optional incoming inbox is separate: it receives owner-only, plain-text support tickets from a configured Resend address. It does not sync Gmail. Attachments and automatic incoming-thread matching are not included. Provider acceptance is not proof of delivery.
 
-## Deployment checklist (before real clients)
+## Production checklist (before real clients)
 
-- Deploy the Dockerfile from `portal/` to a **single Node 24 instance with a persistent disk**, such as a managed container/VM service. Mount durable storage at `/data` (writable by the container's `node` user). Do not deploy this database onto an ephemeral Vercel function filesystem or use multiple replicas with SQLite. The public marketing site's Vercel project can keep serving as it does now. Use a separate HTTPS subdomain, e.g. `portal.cortelisstudio.com`, and keep existing mail DNS records.
-- Set `NODE_ENV=production`, the exact HTTPS `PORTAL_ORIGIN`, and `PORTAL_DB_PATH`. Never carry the demo DB to production. Create the first owner via `OWNER_EMAIL` and a long unique `OWNER_PASSWORD` supplied as host secrets. These settings initialize a new database only; changing them later does not change the existing owner’s password. Remove the bootstrap password setting after successful setup. Before real onboarding, set up owner MFA/recovery at the access layer or use a managed identity provider; this build uses password-based accounts.
+- **Persistent-disk alternative:** Deploy the Dockerfile from `portal/` to a **single Node 24 instance with a persistent disk**, such as a managed container/VM service. Mount durable storage at `/data` (writable by the container's `node` user). Do not deploy this database onto an ephemeral Vercel function filesystem or use multiple replicas with SQLite. The public marketing site's Vercel project can keep serving as it does now. Use a separate HTTPS subdomain, e.g. `portal.cortelisstudio.com`, and keep existing mail DNS records.
+- Set `NODE_ENV=production`, the exact HTTPS `PORTAL_ORIGIN`, and either `DATABASE_URL` (Postgres) or `PORTAL_DB_PATH` (persistent-disk alternative). Never carry the demo DB to production. Create the first owner via `OWNER_EMAIL` and a long unique `OWNER_PASSWORD` supplied as host secrets. These settings initialize a new database only; changing them later does not change the existing owner’s password. Remove the bootstrap password setting after successful setup. Before real onboarding, set up owner MFA/recovery at the access layer or use a managed identity provider; this build uses password-based accounts.
 - Configure issuer email, address and trusted payment instructions in the application settings. Use actual payment method labels, never card numbers or banking credentials, on receipts.
 - Configure outbound mail using one of the two paths below. No mail provider credentials are in this repo. Verify behavior with your own addresses first, including what happens on failure, before inviting customers.
-- Configure recurring encrypted backups using a SQLite-aware backup process (or a consistent snapshot) and perform a restore test. Limit access to production logs and do not log invite URLs or request bodies. Keep the app and dependencies updated, and add uptime/error monitoring. Do not put these pages in a public site preview with demo credentials against a real database.
+- Configure recurring encrypted backups appropriate to the chosen database and perform a restore test. Limit access to production logs and do not log invite URLs or request bodies. Keep the app and dependencies updated, and add uptime/error monitoring. Do not put these pages in a public site preview with demo credentials against a real database.
 
 ## Connect the studio's sending email
 
@@ -58,23 +58,35 @@ Use a second browser profile or a private window to sign in as a client while th
 - [HoneyBook client portal](https://help.honeybook.com/en/articles/6428603-what-clients-can-see-and-do-in-the-client-portal): the client can see records relevant to them, not the owner's internal workspace.
 - [Stripe invoice lifecycle](https://docs.stripe.com/invoicing/overview): drafting, issuing and payment are separate events; a receipt should follow a recorded payment rather than replace the invoice.
 
-## Vercel/Postgres migration status
+## Vercel/Postgres review build
 
-The portal still boots on SQLite. The review branch now includes a tested
-Postgres schema and storage adapter; adding a Postgres URL alone does not switch
-the running app. No hosted database or Vercel project is needed to run the
-current sample portal.
+The portal now supports **Postgres** via `DATABASE_URL`; the Windows demo above
+still uses SQLite by default. Vercel uses the Express entry point in
+`index.mjs` and refuses to start without Postgres. It never uses a local
+database in production on Vercel. No external database or project is required
+to run the test suite.
 
-- `migrations/001-portal.sql` creates the initial records, account, session,
-  invoice-counter, and rate-limit tables. The Postgres adapter keeps a migration
-  ledger and uses a connection-specific transaction for updates involving
-  multiple records.
-- `npm test` runs the SQLite application suite and exercises the new database
-  schema and adapter against an isolated PGlite Postgres engine. This doesn't
-  yet test the portal HTTP routes against Postgres or prove parallel behavior
-  across Vercel instances.
-- Next: connect the async storage adapter to the portal HTTP handlers without
-  breaking the sample demo, add the Vercel entry point, and run the full
-  owner/client and billing suite against Postgres. Test cross-instance
-  payment, invitation, and outbound email deduplication before a hosted preview.
-  Keep real data, sending credentials, and paid provisioning out of this phase.
+- The separate portal project will use `portal/` as its root. Keep the
+  existing marketing project unchanged. Use a fresh database for each
+  environment, not a copy of production data for preview. The first startup
+  applies the numbered migrations, initializes the owner when configured, and
+  rejects demo mode. After verifying the real owner sign-in, remove the
+  one-time bootstrap password and redeploy.
+- Configure `DATABASE_URL` and the exact HTTPS `PORTAL_ORIGIN` as environment
+  variables scoped to the correct project and deployment environment. Keep
+  runtime database credentials and mailbox credentials out of Git.
+- The test suite covers the full portal HTTP workflows using an isolated
+  PGlite Postgres engine, plus a local launch through the hosted Express
+  entry point. It exercises role separation, records across app restart,
+  and competing sends or payment entries from two app instances. PGlite
+  multiplexes a single database connection; hosted Neon connections and
+  Vercel packaging still need a protected preview test before launch.
+- Database writes that depend on an earlier read use a short Postgres
+  transaction. Mail sends reserve a durable attempt before contacting the
+  provider; no network mail call holds the database lock. If a send dies
+  without a result, wait a minute, check the sending mailbox, and resolve
+  the held document before retrying.
+
+No Vercel project, hosted database, email changes, or DNS are part of this
+review build. Before inviting clients, validate the protected preview,
+owner MFA/recovery, backup/restore, and the actual Gmail send separately.

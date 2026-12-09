@@ -4,13 +4,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Webhook } from "svix";
+import { disposablePostgres } from "../test-support/postgres.mjs";
 import { makePortal } from "../server.mjs";
 
 const secret = "whsec_" + Buffer.alloc(32, 11).toString("base64");
 const env = { PORTAL_DEMO:"1", RESEND_API_KEY:"fake-test-key", MAIL_FROM:"studio@example.test", RESEND_WEBHOOK_SECRET:secret };
 const password = "Cortelis-sample-2026";
-async function listen(e, provider) {
-  const server = await makePortal(e,provider);
+async function listen(e, provider, options) {
+  const server = await makePortal(e,provider,options);
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   const base = "http://127.0.0.1:" + server.address().port;
   return { server, async req(path,{cookie, data, raw, headers} = {}) {
@@ -28,7 +29,9 @@ const action = (p,cookie,action,fields={}) => p.req("/api/action",{cookie,data:{
 const data = (p,cookie) => p.req("/api/data",{cookie});
 const close = p => new Promise(r=>p.server.close(r));
 
-test("Durable end-to-end workflow and tenant boundaries", async () => {
+for (const backend of ["SQLite","Postgres"]) test(backend + " end-to-end workflow and tenant boundaries", async () => {
+  const pg = backend==="Postgres" ? disposablePostgres() : null;
+  const options = pg ? {pool:pg.pool} : undefined;
   const root = mkdtempSync(join(tmpdir(),"cortelis-test-"));
   const calls = [];
   let failNext = true;
@@ -41,7 +44,7 @@ test("Durable end-to-end workflow and tenant boundaries", async () => {
   const settings={...env,PORTAL_DB_PATH:join(root,"db.sqlite")};
   let p;
   try {
-    p=await listen(settings,fake);
+    p=await listen(settings,fake,options);
     assert.equal((await p.req("/api/data")).status,401);
     assert.equal((await p.req("/owner")).response.headers.get("location"),"/login");
     assert.equal((await p.req("/api/auth/login",{data:{email:"owner@example.test",password:"wrong"}})).status,401);
@@ -152,7 +155,7 @@ test("Durable end-to-end workflow and tenant boundaries", async () => {
     assert.equal((await action(p,o,"emailReply",{id:inbox[0].id,body:"Thanks for writing."})).status,200);
     assert.equal(JSON.parse(calls.at(-1).config.body).headers["In-Reply-To"],"<inbound@example.test>");
     await close(p);
-    p=await listen(settings,fake);
+    p=await listen(settings,fake,options);
     assert.ok((await data(p,o)).body.documents.some(x=>x.id===payment.body.receipt.id));
     assert.equal((await p.req("/api/action",{cookie:o,headers:{Origin:"https://other.example.test"},data:{action:"bad"}})).status,403);
     assert.equal((await action(p,o,"saveClient",{...c2.client,status:"paused"})).status,200);
@@ -161,6 +164,7 @@ test("Durable end-to-end workflow and tenant boundaries", async () => {
     assert.equal((await data(p,o)).status,401);
   } finally {
     if (p?.server.listening) await close(p);
+    await pg?.close();
     rmSync(root,{recursive:true,force:true});
   }
 });
@@ -202,5 +206,37 @@ test("Uncertain Gmail acceptance pauses a document across restart until the owne
   } finally {
     if (p?.server.listening) await close(p);
     rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test("Two Postgres-backed portal instances cannot duplicate a send or receipt", async () => {
+  const db=disposablePostgres();
+  let first,second,sends=0, release, providerReached;
+  const waiting=new Promise(resolve=>{providerReached=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  const provider=async () => { sends++;providerReached();await gate;return Response.json({id:"one-acceptance"}); };
+  try {
+    first=await listen(env,provider,{pool:db.pool});
+    second=await listen(env,provider,{pool:db.pool});
+    const o=(await login(first,"owner@example.test")).cookie;
+    const client=(await data(first,o)).body.clients.find(c=>c.email==="juniper@example.test");
+    const d=(await action(first,o,"draftInvoice",{clientId:client.id,lines:[{description:"Fixture",quantity:1,unitCents:1000}]})).body.document;
+    const pending=action(first,o,"sendDocument",{id:d.id});
+    await waiting;
+    try {
+      assert.equal((await action(second,o,"sendDocument",{id:d.id})).status,409);
+      assert.equal((await action(second,o,"resolveDocumentDelivery",{id:d.id,outcome:"notSent"})).status,409);
+    } finally {release();}
+    assert.equal((await pending).status,200);
+    assert.equal(sends,1);
+
+    const receipts=await Promise.all([first,second].map(p=>action(p,o,"recordPayment",{id:d.id,method:"Check"})));
+    assert.deepEqual(receipts.map(r=>r.status).sort(),[200,409]);
+    assert.equal((await data(first,o)).body.documents.filter(x=>x.invoiceId===d.id).length,1);
+  } finally {
+    release();
+    if(first)await close(first);
+    if(second)await close(second);
+    await db.close();
   }
 });

@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { extname } from "node:path";
 import { readFileSync } from "node:fs";
-import { storage } from "./db.mjs";
+import { openPortalStorage } from "./portal-storage.mjs";
 import { buildMailer } from "./mail.mjs";
 import { documentHtml } from "./documents.mjs";
 import { checklistTemplates } from "./checklists.mjs";
@@ -86,54 +86,70 @@ async function jsonBody(req) {
   if (!body || typeof body !== "object" || Array.isArray(body)) fail(400,"Expected a JSON object.");
   return body;
 }
-const assets = [
-  "owner.html","owner.js","owner.css","client.html","client.js","client.css",
-  "login.html","login.js","login.css","print.js","print.css",
-];
+// Explicit asset paths let the Vercel build include these files in its bundle.
+const assets = new Map([
+  ["owner.html", readFileSync(new URL("./public/owner.html",import.meta.url))],
+  ["owner.js", readFileSync(new URL("./public/owner.js",import.meta.url))],
+  ["owner.css", readFileSync(new URL("./public/owner.css",import.meta.url))],
+  ["client.html", readFileSync(new URL("./public/client.html",import.meta.url))],
+  ["client.js", readFileSync(new URL("./public/client.js",import.meta.url))],
+  ["client.css", readFileSync(new URL("./public/client.css",import.meta.url))],
+  ["login.html", readFileSync(new URL("./public/login.html",import.meta.url))],
+  ["login.js", readFileSync(new URL("./public/login.js",import.meta.url))],
+  ["login.css", readFileSync(new URL("./public/login.css",import.meta.url))],
+  ["print.js", readFileSync(new URL("./public/print.js",import.meta.url))],
+  ["print.css", readFileSync(new URL("./public/print.css",import.meta.url))],
+]);
 const assetTypes = { ".html":"text/html; charset=utf-8", ".js":"text/javascript; charset=utf-8", ".css":"text/css; charset=utf-8" };
-const asset = name => readFileSync(new URL("./public/" + name, import.meta.url));
+const asset = name => assets.get(name);
 
-export async function makePortal(env = process.env, fetcher = fetch) {
+export async function makePortalHandler(env = process.env, fetcher = fetch, {pool} = {}) {
   const production = env.NODE_ENV === "production";
   const port = Number(env.PORT || 4317);
   const origin = new URL(env.PORTAL_ORIGIN || `http://localhost:${port}`).origin;
-  if (production && (!env.PORTAL_ORIGIN || !origin.startsWith("https://") || !env.PORTAL_DB_PATH || env.PORTAL_DB_PATH === ":memory:" || env.PORTAL_DEMO === "1"))
-    throw new Error("Production requires PORTAL_ORIGIN with HTTPS, a persistent PORTAL_DB_PATH, and demo mode off.");
-  const store = storage(env.PORTAL_DB_PATH || "data/portal.sqlite");
+  if (env.VERCEL === "1" && (!env.DATABASE_URL || env.PORTAL_DEMO === "1"))
+    throw new Error("Vercel requires DATABASE_URL and demo mode off.");
+  if (production && (!env.PORTAL_ORIGIN || !origin.startsWith("https://") || (!env.DATABASE_URL && !pool &&
+      (!env.PORTAL_DB_PATH || env.PORTAL_DB_PATH === ":memory:")) || env.PORTAL_DEMO === "1"))
+    throw new Error("Production requires PORTAL_ORIGIN with HTTPS, persistent storage, and demo mode off.");
+  const store = await openPortalStorage(env,pool);
   const { db, get, list, put, transaction, next, limited } = store;
   const mailer = buildMailer(env,fetcher);
-  const activeSends = new Set();
   const issuer = { name:env.BUSINESS_NAME || "Cortelis Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
 
-  const existingOwner = db.prepare("SELECT id FROM users WHERE role='owner'").get();
-  if (!existingOwner && env.OWNER_EMAIL && env.OWNER_PASSWORD) {
-    db.prepare("INSERT INTO users VALUES (?,?,?,'owner',NULL,?)").run(randomUUID(),email(env.OWNER_EMAIL),
-      env.OWNER_NAME || "Studio owner",await hashedPassword(password(env.OWNER_PASSWORD)));
-  }
-  if (production && !db.prepare("SELECT id FROM users WHERE role='owner'").get()) throw new Error("Set bootstrap owner credentials for the first start.");
+  try {
+    const existingOwner = (await db.get("SELECT id FROM users WHERE role='owner'"));
+    if (!existingOwner && env.OWNER_EMAIL && env.OWNER_PASSWORD) {
+      (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?) ON CONFLICT DO NOTHING",randomUUID(),email(env.OWNER_EMAIL),
+        env.OWNER_NAME || "Studio owner",await hashedPassword(password(env.OWNER_PASSWORD))));
+    }
+    if (production && !(await db.get("SELECT id FROM users WHERE role='owner'"))) throw new Error("Set bootstrap owner credentials for the first start.");
 
-  if (env.PORTAL_DEMO === "1") await seedDemo();
+    if (env.PORTAL_DEMO === "1") await seedDemo();
+  } catch (error) {
+    await store.close().catch(()=>{});
+    throw error;
+  }
   async function seedDemo() {
-    if (db.prepare("SELECT id FROM users WHERE role='owner'").get() || list("clients").length) return;
+    if ((await db.get("SELECT id FROM users WHERE role='owner'")) || (await list("clients")).length) return;
     const pw = await hashedPassword("Cortelis-sample-2026");
-    transaction(() => {
-      db.prepare("INSERT INTO users VALUES (?,?,?,'owner',NULL,?)")
-        .run(randomUUID(),"owner@example.test","Cortelis Studio",pw);
-      const client = put("clients",{name:"Juniper & Gravel",email:"juniper@example.test",website:"https://example.test/",plan:"Monthly website care",status:"active"});
-      db.prepare("INSERT INTO users VALUES (?,?,?,'client',?,?)")
-        .run(randomUUID(),client.email,client.name,client.id,pw);
-      put("clients",{name:"Red Rim Roofing",email:"redrim@example.test",website:"",plan:"Site launch",status:"active"});
-      const ticket = put("tickets",{clientId:client.id,subject:"Can we add a spring cleanup page?",body:"We’re getting more inquiries for spring cleanups. Could we give that service its own page before the season starts?",status:"open",source:"portal",from:client.email});
-      put("messages",{clientId:client.id,ticketId:ticket.id,body:"Yes. A short service description and two recent photos would get us started.",author:"Cortelis Studio",internal:false});
-      put("tickets",{clientId:null,subject:"Website care pricing",body:"Hi! Do you offer monthly updates for an existing site?",status:"open",source:"email",from:"lead@example.test"});
-      put("tasks",{clientId:client.id,title:"Review homepage hero photos",due:"",status:"doing"});
-      put("tasks",{clientId:client.id,title:"Check broken links",due:"",status:"done"});
-      put("appointments",{clientId:client.id,title:"Spring content check-in",preferred:"Next Tuesday after 2 p.m. Mountain Time",notes:"Could we review spring cleanup photos?",status:"requested"});
-      const n = `INV-${String(next("invoice")).padStart(5,"0")}`;
-      const invoice = put("documents",{clientId:client.id,kind:"invoice",number:n,status:"paid",lines:[{description:"Monthly website care",quantity:1,unitCents:12500}],totalCents:12500,due:"",issuedAt:now(),clientSnapshot:{name:client.name,email:client.email}});
-      put("documents",{...invoice,id:randomUUID(),kind:"receipt",number:`REC-${String(next("receipt")).padStart(5,"0")}`,invoiceId:invoice.id,invoiceNumber:n,method:"Bank transfer",status:"sent"});
-    });
+    (await transaction(async () => {
+      if (await db.get("SELECT id FROM users WHERE role='owner'")) return;
+      (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?)",randomUUID(),"owner@example.test","Cortelis Studio",pw));
+      const client = (await put("clients",{name:"Juniper & Gravel",email:"juniper@example.test",website:"https://example.test/",plan:"Monthly website care",status:"active"}));
+      (await db.run("INSERT INTO users VALUES (?,?,?,'client',?,?)",randomUUID(),client.email,client.name,client.id,pw));
+      (await put("clients",{name:"Red Rim Roofing",email:"redrim@example.test",website:"",plan:"Site launch",status:"active"}));
+      const ticket = (await put("tickets",{clientId:client.id,subject:"Can we add a spring cleanup page?",body:"We’re getting more inquiries for spring cleanups. Could we give that service its own page before the season starts?",status:"open",source:"portal",from:client.email}));
+      (await put("messages",{clientId:client.id,ticketId:ticket.id,body:"Yes. A short service description and two recent photos would get us started.",author:"Cortelis Studio",internal:false}));
+      (await put("tickets",{clientId:null,subject:"Website care pricing",body:"Hi! Do you offer monthly updates for an existing site?",status:"open",source:"email",from:"lead@example.test"}));
+      (await put("tasks",{clientId:client.id,title:"Review homepage hero photos",due:"",status:"doing"}));
+      (await put("tasks",{clientId:client.id,title:"Check broken links",due:"",status:"done"}));
+      (await put("appointments",{clientId:client.id,title:"Spring content check-in",preferred:"Next Tuesday after 2 p.m. Mountain Time",notes:"Could we review spring cleanup photos?",status:"requested"}));
+      const n = `INV-${String((await next("invoice"))).padStart(5,"0")}`;
+      const invoice = (await put("documents",{clientId:client.id,kind:"invoice",number:n,status:"paid",lines:[{description:"Monthly website care",quantity:1,unitCents:12500}],totalCents:12500,due:"",issuedAt:now(),clientSnapshot:{name:client.name,email:client.email}}));
+      (await put("documents",{...invoice,id:randomUUID(),kind:"receipt",number:`REC-${String((await next("receipt"))).padStart(5,"0")}`,invoiceId:invoice.id,invoiceNumber:n,method:"Bank transfer",status:"sent"}));
+    }));
   }
   function sessionCookie(res, value, age) {
     res.setHeader("Set-Cookie",`cortelis_session=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`);
@@ -141,215 +157,213 @@ export async function makePortal(env = process.env, fetcher = fetch) {
   function sessionToken(req) {
     return (req.headers.cookie || "").match(/(?:^|;\s*)cortelis_session=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1];
   }
-  function getUser(req) {
+  async function getUser(req) {
     const value = sessionToken(req);
     if (!value) return null;
-    const user = db.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.userId WHERE s.token=? AND s.expires>?").get(hash(value), Date.now());
-    if (user?.role === "client" && get("clients",user.clientId)?.status !== "active") return null;
+    const user = (await db.get("SELECT u.* FROM sessions s JOIN users u ON u.id=s.userId WHERE s.token=? AND s.expires>?",hash(value), Date.now()));
+    if (user?.role === "client" && (await get("clients",user.clientId))?.status !== "active") return null;
     return user;
   }
-  function startSession(req,res,user) {
+  async function startSession(req,res,user) {
     const previous = sessionToken(req);
-    if (previous) db.prepare("DELETE FROM sessions WHERE token=?").run(hash(previous));
-    db.prepare("DELETE FROM sessions WHERE expires<?").run(Date.now());
+    if (previous) (await db.run("DELETE FROM sessions WHERE token=?",hash(previous)));
+    (await db.run("DELETE FROM sessions WHERE expires<?",Date.now()));
     const value = token();
-    db.prepare("INSERT INTO sessions VALUES (?,?,?)").run(hash(value),user.id,Date.now()+7*DAY);
+    (await db.run("INSERT INTO sessions VALUES (?,?,?)",hash(value),user.id,Date.now()+7*DAY));
     sessionCookie(res,value,7*DAY/1000);
     return { user:exposed(user) };
   }
   function owner(user) { if (user.role !== "owner") fail(403,"Only the studio owner can do that."); }
   function clientUser(user) { if (user.role !== "client") fail(403,"Use a client account for this action."); }
-  function requireRecord(kind,id,user) {
+  async function requireRecord(kind,id,user) {
     if (typeof id !== "string" || id.length > 128) fail(404,"Not found.");
-    const row = get(kind,id);
+    const row = (await get(kind,id));
     if (!row || (user?.role === "client" && row.clientId !== user.clientId)) fail(404,"Not found.");
     return row;
   }
-  function scoped(user) {
+  async function scoped(user) {
     if (user.role === "owner")
-      return Object.fromEntries([...["clients","tickets","messages","tasks","appointments","documents"].map(k=>[k,list(k)]),["mailMode",mailer.mode]]);
-    const docs = list("documents",user.clientId).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,...doc })=>doc);
-    const tickets = list("tickets",user.clientId);
+      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode]]);
+    const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,...doc })=>doc);
+    const tickets = (await list("tickets",user.clientId));
     return {
-      clients: [get("clients",user.clientId)],
+      clients: [(await get("clients",user.clientId))],
       // Intake emails remain private, even if assigned for owner organization.
       tickets: tickets.filter(t=>t.source==="portal"),
-      messages: list("messages",user.clientId).filter(m=>!m.internal && tickets.some(t=>t.id===m.ticketId && t.source==="portal")),
-      tasks:[], appointments:list("appointments",user.clientId), documents:docs
+      messages: (await list("messages",user.clientId)).filter(m=>!m.internal && tickets.some(t=>t.id===m.ticketId && t.source==="portal")),
+      tasks:[], appointments:(await list("appointments",user.clientId)), documents:docs
     };
   }
   // Called inside the client-create transaction so onboarding either saves
   // all selected pieces or leaves the workspace unchanged.
-  function makeInvite(c) {
+  async function makeInvite(c) {
     if (c.status !== "active") fail(409,"Activate the client before creating an invite.");
     const code = token();
-    db.prepare("INSERT INTO invites VALUES (?,?,?) ON CONFLICT(clientId) DO UPDATE SET token=excluded.token,expires=excluded.expires")
-      .run(hash(code),c.id,Date.now()+3*DAY);
+    (await db.run("INSERT INTO invites VALUES (?,?,?) ON CONFLICT(clientId) DO UPDATE SET token=excluded.token,expires=excluded.expires",hash(code),c.id,Date.now()+3*DAY));
     return origin + "/activate#token=" + code;
   }
-  function addChecklist(clientId, template) {
+  async function addChecklist(clientId, template) {
     if (template === undefined || template === "") return 0;
     if (!["launch","care","both"].includes(template)) fail(400,"Choose a valid starter checklist.");
     const today = studioDate();
     const groups = template === "both" ? ["launch","care"] : [template];
-    const present = new Set(list("tasks",clientId).map(task=>task.templateKey));
+    const present = new Set((await list("tasks",clientId)).map(task=>task.templateKey));
     let added = 0;
     for (const group of groups) {
       for (const [key,title] of checklistTemplates[group]) {
         const templateKey = group === "care" ? group + ":" + today.slice(0,7) + ":" + key : group + ":" + key;
         if (!present.has(templateKey)) {
-          put("tasks",{clientId,title,due:"",status:"todo",templateKey,checklist:group});
+          (await put("tasks",{clientId,title,due:"",status:"todo",templateKey,checklist:group}));
           added++;
         }
       }
     }
     return added;
   }
-  function publishReceipt(d) {
+  async function publishReceipt(d) {
     if (d.kind !== "receipt" || d.status !== "draft") fail(409,"Only a receipt draft can be published.");
-    return put("documents",{...d,status:"ready",issuedAt:now()});
+    return (await put("documents",{...d,status:"ready",issuedAt:now()}));
   }
-  function draftToSent(doc) {
+  async function draftToSent(doc) {
     if (doc.kind !== "invoice" || doc.status !== "draft") fail(409,"Only draft invoices can be published.");
-    return put("documents",{...doc,status:"sent",issuedAt:now()});
+    return (await put("documents",{...doc,status:"sent",issuedAt:now()}));
   }
   async function act(body,user) {
     switch (body.action) {
       case "saveClient": {
         owner(user);
-        const old = body.id ? requireRecord("clients",body.id) : {};
+        const old = body.id ? (await requireRecord("clients",body.id)) : {};
         const address = email(body.email);
-        const account = db.prepare("SELECT * FROM users WHERE email=?").get(address);
-        if ((account && (account.role === "owner" || account.clientId !== old.id)) || list("clients").some(c=>c.email===address && c.id!==old.id))
+        const account = (await db.get("SELECT * FROM users WHERE email=?",address));
+        if ((account && (account.role === "owner" || account.clientId !== old.id)) || (await list("clients")).some(c=>c.email===address && c.id!==old.id))
           fail(409,"That email already belongs to another account.");
         const fields = {name:str(body.name,120,"Name"),email:address,website:website(body.website),
           plan:str(body.plan,160,"Plan",false),status:option(body.status,values.client)};
-        return transaction(() => {
-          const saved = put("clients",{...old,...fields});
+        return (await transaction(async () => {
+          const saved = (await put("clients",{...old,...fields}));
           if (old.id) {
-            const login = db.prepare("SELECT id FROM users WHERE clientId=?").get(old.id);
+            const login = (await db.get("SELECT id FROM users WHERE clientId=?",old.id));
             if (old.email !== address || fields.status === "paused") {
-              db.prepare("DELETE FROM invites WHERE clientId=?").run(old.id);
-              if (login) db.prepare("DELETE FROM sessions WHERE userId=?").run(login.id);
+              (await db.run("DELETE FROM invites WHERE clientId=?",old.id));
+              if (login) (await db.run("DELETE FROM sessions WHERE userId=?",login.id));
             }
-            if (login && old.email === address) db.prepare("UPDATE users SET name=? WHERE id=?").run(fields.name,login.id);
-            if (login && old.email !== address) db.prepare("DELETE FROM users WHERE id=?").run(login.id);
+            if (login && old.email === address) (await db.run("UPDATE users SET name=? WHERE id=?",fields.name,login.id));
+            if (login && old.email !== address) (await db.run("DELETE FROM users WHERE id=?",login.id));
           }
-          const added = addChecklist(saved.id,body.template);
-          const url = body.createInvite === true ? makeInvite(saved) : undefined;
+          const added = (await addChecklist(saved.id,body.template));
+          const url = body.createInvite === true ? (await makeInvite(saved)) : undefined;
           return { client:saved, added, ...(url ? {url} : {}) };
-        });
+        }));
       }
       case "invite": {
         owner(user);
-        return {url:makeInvite(requireRecord("clients",body.clientId))};
+        return {url:(await makeInvite((await requireRecord("clients",body.clientId))))};
       }
       case "applyChecklist": {
         owner(user);
-        const c = requireRecord("clients",body.clientId);
-        return transaction(()=>({added:addChecklist(c.id,body.template)}));
+        const c = (await requireRecord("clients",body.clientId));
+        return (await transaction(async ()=>({added:(await addChecklist(c.id,body.template))})));
       }
       case "taskFromTicket": {
         owner(user);
-        const t = requireRecord("tickets",body.id);
+        const t = (await requireRecord("tickets",body.id));
         if (!t.clientId) fail(409,"Assign this request to a client first.");
         // Derive the client from the saved ticket, never from form input.
         // Copy only the title explicitly reviewed by the owner, not the thread.
-        return transaction(() => {
-          const existing = list("tasks",t.clientId).find(task=>task.sourceTicketId===t.id);
+        return (await transaction(async () => {
+          const existing = (await list("tasks",t.clientId)).find(task=>task.sourceTicketId===t.id);
           if (existing) return {task:existing,created:false};
-          return {task:put("tasks",{clientId:t.clientId,sourceTicketId:t.id,
-            title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:"todo"}),created:true};
-        });
+          return {task:(await put("tasks",{clientId:t.clientId,sourceTicketId:t.id,
+            title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:"todo"})),created:true};
+        }));
       }
       case "saveTask": {
         owner(user);
-        const old = body.id ? requireRecord("tasks",body.id) : {};
-        const c = requireRecord("clients",body.clientId);
+        const old = body.id ? (await requireRecord("tasks",body.id)) : {};
+        const c = (await requireRecord("clients",body.clientId));
         if (old.sourceTicketId && old.clientId !== c.id) fail(409,"A task linked to a request must stay with that client.");
         const provenance = old.clientId && old.clientId !== c.id ? {templateKey:null,checklist:null} : {};
-        return { task:put("tasks",{...old,...provenance,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:option(body.status,values.task)}) };
+        return { task:(await put("tasks",{...old,...provenance,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:option(body.status,values.task)})) };
       }
       case "taskStatus": {
         owner(user);
-        const t = requireRecord("tasks",body.id);
-        return {task:put("tasks",{...t,status:option(body.status,values.task)})};
+        const t = (await requireRecord("tasks",body.id));
+        return {task:(await put("tasks",{...t,status:option(body.status,values.task)}))};
       }
       case "deleteTask": {
         owner(user);
-        const t = requireRecord("tasks",body.id);
-        db.prepare("DELETE FROM records WHERE kind='tasks' AND id=?").run(t.id);
+        const t = (await requireRecord("tasks",body.id));
+        (await db.run("DELETE FROM records WHERE kind='tasks' AND id=?",t.id));
         return {};
       }
       case "newTicket": {
         clientUser(user);
-        return { ticket:put("tickets",{clientId:user.clientId,subject:str(body.subject,160,"Subject"),body:str(body.body,6000,"Question"),status:"open",source:"portal",from:user.email}) };
+        return { ticket:(await put("tickets",{clientId:user.clientId,subject:str(body.subject,160,"Subject"),body:str(body.body,6000,"Question"),status:"open",source:"portal",from:user.email})) };
       }
       case "ticketStatus": {
         owner(user);
-        const t = requireRecord("tickets",body.id);
-        return {ticket:put("tickets",{...t,status:option(body.status,values.ticket)})};
+        const t = (await requireRecord("tickets",body.id));
+        return {ticket:(await put("tickets",{...t,status:option(body.status,values.ticket)}))};
       }
       case "assignTicket": {
         owner(user);
-        const t = requireRecord("tickets",body.id);
+        const t = (await requireRecord("tickets",body.id));
         if (t.source !== "email") fail(409,"A portal request cannot be moved between client accounts.");
-        const clientId = body.clientId ? requireRecord("clients",body.clientId).id : null;
+        const clientId = body.clientId ? (await requireRecord("clients",body.clientId)).id : null;
         if (clientId !== t.clientId && t.clientId &&
-            list("tasks",t.clientId).some(task=>task.sourceTicketId===t.id))
+            (await list("tasks",t.clientId)).some(task=>task.sourceTicketId===t.id))
           fail(409,"Remove the linked checklist task before reassigning this request.");
-        return {ticket:put("tickets",{...t,clientId})};
+        return {ticket:(await put("tickets",{...t,clientId}))};
       }
       case "reply": {
-        const t = requireRecord("tickets",body.id,user);
+        const t = (await requireRecord("tickets",body.id,user));
         if (user.role === "client" && t.source !== "portal") fail(404,"Not found.");
         const internal = user.role === "owner" && (body.internal === true || t.source === "email");
         const messageBody = str(body.body,6000,"Reply");
-        return transaction(() => {
-          if (user.role === "client" && t.status !== "open") put("tickets",{...t,status:"open"});
-          return {message:put("messages",{clientId:t.clientId,ticketId:t.id,body:messageBody,author:user.name,internal})};
-        });
+        return (await transaction(async () => {
+          if (user.role === "client" && t.status !== "open") (await put("tickets",{...t,status:"open"}));
+          return {message:(await put("messages",{clientId:t.clientId,ticketId:t.id,body:messageBody,author:user.name,internal}))};
+        }));
       }
       case "emailReply": {
         owner(user);
-        const t = requireRecord("tickets",body.id);
-        if (t.source !== "email") fail(409,"Use a portal reply for this ticket.");
         const text = str(body.body,6000,"Reply");
-        const address = email(t.from.match(/<([^<>]+)>\s*$/)?.[1] || t.from);
-        const key = "cortelis-reply/" + hash(t.id + "\0" + text);
-        if (!list("messages").some(m=>m.deliveryKey===key)) {
-          if (activeSends.has(key)) fail(409,"This reply is already sending.");
-          const needsHold = mailer.transport === "gmail";
-          if (needsHold && get("mailHolds",key)) fail(409,"Check Gmail Sent before re-sending this reply. If needed, finish it from Gmail.");
-          activeSends.add(key);
-          try {
-            if (needsHold) put("mailHolds",{id:key});
-            try { await mailer.reply(address,t,text,key); }
-            catch (err) {
-              if (needsHold && err.uncertain) fail(502,"Gmail did not confirm delivery. Check Gmail Sent before re-sending.");
-              if (needsHold) db.prepare("DELETE FROM records WHERE kind='mailHolds' AND id=?").run(key);
-              fail(502,"The email provider did not accept the reply. Check mail setup and retry.");
-            }
-            transaction(() => {
-              put("messages",{clientId:t.clientId,ticketId:t.id,body:text,author:user.name,internal:true,deliveryKey:key});
-              if (needsHold) db.prepare("DELETE FROM records WHERE kind='mailHolds' AND id=?").run(key);
-            });
-          } finally { activeSends.delete(key); }
+        const claim = await transaction(async () => {
+          const t = await requireRecord("tickets",body.id);
+          if (t.source !== "email") fail(409,"Use a portal reply for this ticket.");
+          const address = email(t.from.match(/<([^<>]+)>\s*$/)?.[1] || t.from);
+          const key = "cortelis-reply/" + hash(t.id + "\0" + text);
+          if ((await list("messages")).some(m=>m.deliveryKey===key)) return null;
+          if (await get("mailHolds",key)) fail(409,"There is already a send attempt. Check the sender’s sent mail before replying again.");
+          await put("mailHolds",{id:key});
+          return {t,address,key};
+        });
+        if (!claim) return {mailMode:mailer.mode};
+        const {t,address,key}=claim;
+        try { await mailer.reply(address,t,text,key); }
+        catch (err) {
+          if (err.uncertain) fail(502,"The sender did not confirm acceptance. Check sent mail before replying again.");
+          await db.run("DELETE FROM records WHERE kind='mailHolds' AND id=?",key);
+          fail(502,"The email provider did not accept the reply. Check mail setup and retry.");
         }
-        return { mailMode:mailer.mode };
+        await transaction(async () => {
+          await put("messages",{clientId:t.clientId,ticketId:t.id,body:text,author:user.name,internal:true,deliveryKey:key});
+          await db.run("DELETE FROM records WHERE kind='mailHolds' AND id=?",key);
+        });
+        return {mailMode:mailer.mode};
       }
       case "requestAppointment": {
         clientUser(user);
-        return { appointment:put("appointments",{clientId:user.clientId,title:str(body.title,160,"Appointment"),preferred:str(body.preferred,180,"Preferred date and time"),notes:str(body.notes,2000,"Notes",false),status:"requested"}) };
+        return { appointment:(await put("appointments",{clientId:user.clientId,title:str(body.title,160,"Appointment"),preferred:str(body.preferred,180,"Preferred date and time"),notes:str(body.notes,2000,"Notes",false),status:"requested"})) };
       }
       case "appointmentStatus": {
         owner(user);
-        const a = requireRecord("appointments",body.id);
-        return { appointment:put("appointments",{...a,status:option(body.status,values.appointment)}) };
+        const a = (await requireRecord("appointments",body.id));
+        return { appointment:(await put("appointments",{...a,status:option(body.status,values.appointment)})) };
       }
       case "draftInvoice": {
         owner(user);
-        const c = requireRecord("clients",body.clientId);
+        const c = (await requireRecord("clients",body.clientId));
         if (!Array.isArray(body.lines) || !body.lines.length || body.lines.length > 30) fail(400,"Enter 1 to 30 line items.");
         const lines = body.lines.map(l => {
           if (!l || !Number.isSafeInteger(l.quantity) || !Number.isSafeInteger(l.unitCents) || l.quantity < 1 || l.quantity > 1000 || l.unitCents < 0 || l.unitCents > 10000000)
@@ -359,86 +373,92 @@ export async function makePortal(env = process.env, fetcher = fetch) {
         const totalCents = lines.reduce((sum,l)=>sum+l.quantity*l.unitCents,0);
         if (totalCents < 1 || totalCents > 100000000) fail(400,"Enter a total between $0.01 and $1,000,000.");
         const due = date(body.due,"Due date");
-        const old = body.id ? requireRecord("documents",body.id) : null;
-        if (old && (old.kind !== "invoice" || old.status !== "draft" || old.deliveryHold || activeSends.has(old.id))) fail(409,"Only an unsent draft can be edited.");
-        return transaction(() => {
-          const number = old?.number || `INV-${String(next("invoice")).padStart(5,"0")}`;
-          return {document:put("documents",{...old,clientId:c.id,kind:"invoice",number,status:"draft",lines,totalCents,due,issuedAt:null,
-            clientSnapshot:{name:c.name,email:c.email}})};
-        });
+        const old = body.id ? (await requireRecord("documents",body.id)) : null;
+        if (old && (old.kind !== "invoice" || old.status !== "draft" || old.deliveryHold)) fail(409,"Only an unsent draft can be edited.");
+        return (await transaction(async () => {
+          const number = old?.number || `INV-${String((await next("invoice"))).padStart(5,"0")}`;
+          return {document:(await put("documents",{...old,clientId:c.id,kind:"invoice",number,status:"draft",lines,totalCents,due,issuedAt:null,
+            clientSnapshot:{name:c.name,email:c.email}}))};
+        }));
       }
       case "publishInvoice": {
         owner(user);
-        const d = requireRecord("documents",body.id);
-        if (activeSends.has(d.id) || d.deliveryHold) fail(409,"Resolve the email attempt before publishing.");
-        return {document:draftToSent(d)};
+        const d = (await requireRecord("documents",body.id));
+        if (d.deliveryHold) fail(409,"Resolve the email attempt before publishing.");
+        return {document:(await draftToSent(d))};
       }
       case "saveReceipt": {
         owner(user);
-        const d = requireRecord("documents",body.id);
-        if (d.kind !== "receipt" || d.status !== "draft" || d.deliveryHold || activeSends.has(d.id))
+        const d = (await requireRecord("documents",body.id));
+        if (d.kind !== "receipt" || d.status !== "draft" || d.deliveryHold)
           fail(409,"Only an unsent receipt draft can be edited.");
         const paidOn = date(body.paidOn,"Payment date",true);
         if (paidOn > studioDate()) fail(400,"Enter a payment date that is not in the future.");
-        return {document:put("documents",{...d,paidOn,
+        return {document:(await put("documents",{...d,paidOn,
           notes:str(body.notes,1200,"Notes",false),reference:str(body.reference,120,"Payment reference",false),
-          method:str(body.method,100,"Payment method")})};
+          method:str(body.method,100,"Payment method")}))};
       }
       case "publishReceipt": {
         owner(user);
-        const d = requireRecord("documents",body.id);
-        if (d.deliveryHold || activeSends.has(d.id)) fail(409,"Resolve the email attempt before publishing.");
-        return {document:publishReceipt(d)};
+        const d = (await requireRecord("documents",body.id));
+        if (d.deliveryHold) fail(409,"Resolve the email attempt before publishing.");
+        return {document:(await publishReceipt(d))};
       }
       case "resolveDocumentDelivery": {
         owner(user);
-        const d = requireRecord("documents",body.id);
-        if (!d.deliveryHold || activeSends.has(d.id)) fail(409,"There is no paused send to review.");
+        const d = (await requireRecord("documents",body.id));
+        if (!d.deliveryHold) fail(409,"There is no paused send to review.");
+        if (d.deliveryAttemptAt && Date.now() - d.deliveryAttemptAt < 60_000)
+          fail(409,"This send may still be running. Wait one minute and then check sent mail.");
         const outcome = option(body.outcome,["sent","notSent"]);
-        return {document:put("documents",{...d,deliveryHold:false,...(outcome==="sent" ? {
+        return {document:(await put("documents",{...d,deliveryHold:false,deliveryAttemptAt:null,...(outcome==="sent" ? {
           mailId:"confirmed-in-sent-folder",status:d.status==="paid" ? "paid" : "sent",issuedAt:d.issuedAt || now()
-        } : {})})};
+        } : {})}))};
       }
       case "sendDocument": {
         owner(user);
-        const d = requireRecord("documents",body.id);
-        if (d.mailId) fail(409,"This document has already been accepted by the mail provider.");
-        if (activeSends.has(d.id)) fail(409,"This document is already being sent.");
-        if (d.deliveryHold) fail(409,"Check Gmail Sent and resolve the previous attempt before sending again.");
-        if (mailer.mode === "disabled") fail(503,"Connect a verified email sender first, or publish the invoice without emailing it.");
-        const c = requireRecord("clients",d.clientId);
-        if (c.email !== d.clientSnapshot?.email) fail(409,"The billing email changed. Review the document before sending it.");
-        activeSends.add(d.id);
-        // Gmail does not guarantee deduplication. Persist this hold before the
-        // network call so a restart cannot turn an uncertain send into a retry.
-        const needsHold = mailer.transport === "gmail";
-        try {
-          if (needsHold) put("documents",{...d,deliveryHold:true});
-          let result;
-          try { result = await mailer.send(d,c,origin,issuer.instructions); }
-          catch (err) {
-            if (needsHold && err.uncertain) fail(502,"Gmail did not confirm the result. Check Gmail Sent before retrying.");
-            if (needsHold) put("documents",{...requireRecord("documents",d.id),deliveryHold:false});
-            fail(502,"The email provider did not accept this send. Check mail setup and retry.");
-          }
-          const latest = requireRecord("documents",d.id);
-          return {document:put("documents",{...latest,deliveryHold:false,mailId:result.id,status:latest.status === "paid" ? "paid" : "sent",issuedAt:latest.issuedAt || now()}),mailMode:mailer.mode};
-        } finally { activeSends.delete(d.id); }
+        if (mailer.mode === "disabled") fail(503,"Connect a verified email sender first, or publish without emailing.");
+        // Claim before calling the mail provider. A second server instance
+        // sees this row and cannot send the same document at the same time.
+        const {doc,client} = await transaction(async () => {
+          const doc = await requireRecord("documents",body.id);
+          if (doc.mailId) fail(409,"This document has already been accepted by the mail provider.");
+          if (doc.deliveryHold) fail(409,"An email attempt is in progress or needs review.");
+          const client = await requireRecord("clients",doc.clientId);
+          if (client.email !== doc.clientSnapshot?.email) fail(409,"The billing email changed. Review the document before sending it.");
+          await put("documents",{...doc,deliveryHold:true,deliveryAttemptAt:Date.now()});
+          return {doc,client};
+        });
+        let result;
+        try { result = await mailer.send(doc,client,origin,issuer.instructions); }
+        catch (err) {
+          await transaction(async () => {
+            const latest = await requireRecord("documents",doc.id);
+            await put("documents",{...latest,deliveryHold:Boolean(err.uncertain),deliveryAttemptAt:null});
+          });
+          if (err.uncertain) fail(502,"Gmail did not confirm the result. Check Gmail Sent before retrying.");
+          fail(502,"The email provider did not accept this send. Check mail setup and retry.");
+        }
+        return transaction(async () => {
+          const latest = await requireRecord("documents",doc.id);
+          return {document:await put("documents",{...latest,deliveryHold:false,deliveryAttemptAt:null,mailId:result.id,
+            status:latest.status === "paid" ? "paid" : "sent",issuedAt:latest.issuedAt || now()}),mailMode:mailer.mode};
+        });
       }
       case "recordPayment": {
         owner(user);
         const method = str(body.method,100,"Payment method");
         const paidOn = date(body.paidOn,"Payment date") || studioDate();
         if (paidOn > studioDate()) fail(400,"Enter a payment date that is not in the future.");
-        return transaction(() => {
-          const d = requireRecord("documents",body.id);
+        return (await transaction(async () => {
+          const d = (await requireRecord("documents",body.id));
           if (d.kind !== "invoice" || d.status !== "sent") fail(409,"Only a published, unpaid invoice can be marked paid.");
-          const invoice = put("documents",{...d,status:"paid"});
-          const receipt = put("documents",{clientId:d.clientId,kind:"receipt",number:`REC-${String(next("receipt")).padStart(5,"0")}`,status:"draft",
+          const invoice = (await put("documents",{...d,status:"paid"}));
+          const receipt = (await put("documents",{clientId:d.clientId,kind:"receipt",number:`REC-${String((await next("receipt"))).padStart(5,"0")}`,status:"draft",
             lines:d.lines,totalCents:d.totalCents,issuedAt:null,paidOn,method,notes:"",reference:"",
-            invoiceId:d.id,invoiceNumber:d.number,clientSnapshot:d.clientSnapshot});
+            invoiceId:d.id,invoiceNumber:d.number,clientSnapshot:d.clientSnapshot}));
           return {invoice,receipt};
-        });
+        }));
       }
       default: fail(400,"Unknown action.");
     }
@@ -464,23 +484,23 @@ export async function makePortal(env = process.env, fetcher = fetch) {
     headers(res);
     try {
       const path = new URL(req.url,origin).pathname;
-      const user = getUser(req);
+      const user = (await getUser(req));
       if (req.method === "GET") {
         if (path === "/health") return json(res,200,{ok:true});
         if (path === "/") return redirect(res,user ? (user.role==="owner"?"/owner":"/client") : "/login");
         if (path === "/login" || path === "/activate") return serve(res,"login.html");
         if (path === "/owner" || path === "/client")
           return !user ? redirect(res,"/login") : path !== "/" + user.role ? redirect(res,"/" + user.role) : serve(res,user.role + ".html");
-        if (assets.includes(path.slice(1)) && !path.endsWith(".html")) return serve(res,path.slice(1));
+        if (assets.has(path.slice(1)) && !path.endsWith(".html")) return serve(res,path.slice(1));
         if (path === "/api/me" || path === "/api/data") {
           if (!user) fail(401,"Sign in first.");
-          return json(res,200,path === "/api/me" ? {user:exposed(user)} : scoped(user));
+          return json(res,200,path === "/api/me" ? {user:exposed(user)} : (await scoped(user)));
         }
         if (/^\/document\/[\w-]+$/.test(path)) {
           if (!user) return redirect(res,"/login?next=" + encodeURIComponent(path));
-          const d = requireRecord("documents",path.split("/").at(-1),user);
+          const d = (await requireRecord("documents",path.split("/").at(-1),user));
           if (user.role === "client" && d.status === "draft") fail(404,"Not found.");
-          const client = d.clientSnapshot || requireRecord("clients",d.clientId);
+          const client = d.clientSnapshot || (await requireRecord("clients",d.clientId));
           res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
           return res.end(documentHtml(d,client,issuer,user.role === "owner"));
         }
@@ -496,19 +516,19 @@ export async function makePortal(env = process.env, fetcher = fetch) {
         if (!event) fail(404,"Inbound email is not configured.");
         if (event.type !== "email.received") return json(res,200,{ok:true});
         const id = str(event.data?.email_id,128,"Email ID");
-        if (db.prepare("SELECT id FROM records WHERE emailId=?").get(id)) return json(res,200,{ok:true});
+        if ((await db.get("SELECT id FROM records WHERE emailId=?",id))) return json(res,200,{ok:true});
         let message;
         try { message = await mailer.receive(id); }
         catch { fail(502,"Could not retrieve email. The provider may retry."); }
         // Never expose HTML email or auto-link by sender: the From field alone
         // does not prove who owns a client account.
-        transaction(() => {
-          if (!db.prepare("SELECT id FROM records WHERE emailId=?").get(id))
-            put("tickets",{clientId:null,subject:String(message.subject || "(No subject)").slice(0,160),
+        (await transaction(async () => {
+          if (!(await db.get("SELECT id FROM records WHERE emailId=?",id)))
+            (await put("tickets",{clientId:null,subject:String(message.subject || "(No subject)").slice(0,160),
               body:String(message.text || "This email has no plain-text body. Read the original in your email provider.").slice(0,12000),
               status:"open",source:"email",from:String(message.from || "").slice(0,254),
-              emailMessageId:String(message.message_id || "").slice(0,254)},id);
-        });
+              emailMessageId:String(message.message_id || "").slice(0,254)},id));
+        }));
         return json(res,200,{ok:true});
       }
 
@@ -517,49 +537,60 @@ export async function makePortal(env = process.env, fetcher = fetch) {
       const body = await jsonBody(req);
       if (path === "/api/auth/login") {
         const address = email(body.email);
-        if (limited("login:"+hash(address),12,15*60_000) || limited("global-login",120,60_000)) fail(429,"Too many attempts. Try again shortly.");
-        const candidate = db.prepare("SELECT * FROM users WHERE email=?").get(address);
+        if ((await limited("global-login",120,60_000)) || (await limited("login:"+hash(address),12,15*60_000))) fail(429,"Too many attempts. Try again shortly.");
+        const candidate = (await db.get("SELECT * FROM users WHERE email=?",address));
         const pw = typeof body.password === "string" && body.password.length <= 128 ? body.password : "";
-        if (!await correctPassword(pw,candidate?.password) ||
-            db.prepare("SELECT password FROM users WHERE id=?").get(candidate?.id || "")?.password !== candidate?.password ||
-            (candidate?.role === "client" && get("clients",candidate.clientId)?.status !== "active"))
-          fail(401,"Email or password is incorrect, or access is paused.");
-        db.prepare("DELETE FROM limits WHERE key=?").run("login:"+hash(address));
-        return json(res,200,startSession(req,res,candidate));
+        if (!await correctPassword(pw,candidate?.password)) fail(401,"Email or password is incorrect, or access is paused.");
+        const session = await transaction(async () => {
+          const current = await db.get("SELECT * FROM users WHERE id=?",candidate.id);
+          if (current?.password !== candidate.password ||
+              (current.role === "client" && (await get("clients",current.clientId))?.status !== "active"))
+            fail(401,"Email or password is incorrect, or access is paused.");
+          await db.run("DELETE FROM limits WHERE key=?","login:"+hash(address));
+          return startSession(req,res,current);
+        });
+        return json(res,200,session);
       }
       if (path === "/api/auth/activate") {
-        if (limited("global-activate",60,60_000)) fail(429,"Too many attempts. Try again shortly.");
+        if ((await limited("global-activate",60,60_000))) fail(429,"Too many attempts. Try again shortly.");
         const code = str(body.token,100,"Invite");
-        const current = () => db.prepare("SELECT clientId FROM invites WHERE token=? AND expires>?").get(hash(code),Date.now());
-        if (!current()) fail(410,"That invite is expired or already used. Ask the studio for a new one.");
+        const current = async () => (await db.get("SELECT clientId FROM invites WHERE token=? AND expires>?",hash(code),Date.now()));
+        if (!(await current())) fail(410,"That invite is expired or already used. Ask the studio for a new one.");
         const pass = await hashedPassword(password(body.password));
-        const u = transaction(() => {
-          const invite = current();
+        const u = (await transaction(async () => {
+          const invite = (await current());
           if (!invite) fail(410,"That invite is expired or already used.");
-          const c = requireRecord("clients",invite.clientId);
+          const c = (await requireRecord("clients",invite.clientId));
           if (c.status !== "active") fail(403,"Your portal access is paused.");
-          const existing = db.prepare("SELECT * FROM users WHERE email=?").get(c.email);
+          const existing = (await db.get("SELECT * FROM users WHERE email=?",c.email));
           if (existing && existing.clientId !== c.id) fail(409,"This email already belongs to a different account.");
           const id = existing?.id || randomUUID();
           if (existing) {
-            db.prepare("UPDATE users SET password=?,name=? WHERE id=?").run(pass,c.name,id);
-            db.prepare("DELETE FROM sessions WHERE userId=?").run(id);
-          } else db.prepare("INSERT INTO users VALUES (?,?,?,'client',?,?)").run(id,c.email,c.name,c.id,pass);
-          db.prepare("DELETE FROM invites WHERE token=?").run(hash(code));
-          return {id,email:c.email,name:c.name,role:"client"};
-        });
-        return json(res,200,startSession(req,res,u));
+            (await db.run("UPDATE users SET password=?,name=? WHERE id=?",pass,c.name,id));
+            (await db.run("DELETE FROM sessions WHERE userId=?",id));
+          } else (await db.run("INSERT INTO users VALUES (?,?,?,'client',?,?)",id,c.email,c.name,c.id,pass));
+          (await db.run("DELETE FROM invites WHERE token=?",hash(code)));
+          return startSession(req,res,{id,email:c.email,name:c.name,role:"client"});
+        }));
+        return json(res,200,u);
       }
       if (path === "/api/auth/logout") {
         const value = sessionToken(req);
-        if (value) db.prepare("DELETE FROM sessions WHERE token=?").run(hash(value));
+        if (value) (await db.run("DELETE FROM sessions WHERE token=?",hash(value)));
         sessionCookie(res,"",0);
         return json(res,200,{ok:true});
       }
       if (path === "/api/action") {
         if (!user) fail(401,"Sign in first.");
-        if (limited("actions:"+user.id,100,60_000)) fail(429,"Too many actions. Try again in a minute.");
-        return json(res,200,{ok:true,...await act(body,user)});
+        if ((await limited("actions:"+user.id,100,60_000))) fail(429,"Too many actions. Try again in a minute.");
+        const routesWithMail = ["sendDocument","emailReply"];
+        const perform = async () => {
+          const currentUser = await getUser(req);
+          if (!currentUser) fail(401,"Sign in first.");
+          return act(body,currentUser);
+        };
+        const result = routesWithMail.includes(body.action) ? await perform() : await transaction(perform);
+        return json(res,200,{ok:true,...result});
       }
       fail(404,"Not found.");
     } catch (error) {
@@ -568,10 +599,15 @@ export async function makePortal(env = process.env, fetcher = fetch) {
       else res.end();
     }
   }
+  return {handler,close:store.close};
+}
+
+export async function makePortal(env = process.env, fetcher = fetch, options = {}) {
+  const {handler,close} = await makePortalHandler(env,fetcher,options);
   const http = createServer(handler);
   http.requestTimeout = 20_000;
   http.headersTimeout = 12_000;
-  http.on("close",()=>db.close());
+  http.on("close",()=>close().catch(()=>console.error("Could not close portal storage.")));
   return http;
 }
 
