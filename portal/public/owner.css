@@ -199,3 +199,20 @@ dialog::backdrop { background: #10251ccc; }
 .linked-work { display:grid; gap:.45rem; margin:1rem 0; padding:.8rem 1rem; border:1px solid var(--line,#d8ded3); border-radius:.7rem; }
 .linked-work > button { justify-self:start; }
 .linked-work .meta { margin:0; }
+
+.guided-home { display: grid; gap: 1rem; max-width: 945px; }
+.guided-focus { padding: clamp(1.25rem, 4vw, 2.35rem); background: var(--sidebar); color: var(--white); }
+.guided-focus .eyebrow { color: var(--accent); }
+.guided-focus h2 { font-size: clamp(1.8rem, 3.5vw, 2.7rem); overflow-wrap: anywhere; }
+.guided-focus p:not(.eyebrow) { margin-top: .55rem; color: #e3eee1; overflow-wrap: anywhere; }
+.guided-focus .button { margin-top: 1.15rem; background: var(--accent); border-color: var(--accent); color: var(--sidebar); }
+.guided-focus .button:hover { background: #edf5d5; }
+.guided-focus .button:focus-visible { outline-color: var(--white); }
+.guided-list a { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1rem; min-height: 48px; padding: .65rem .2rem; text-decoration: none; overflow-wrap: anywhere; }
+.guided-list a:hover strong { text-decoration: underline; }
+.guided-list strong { color: var(--ink); }
+.guided-action { font-size: .85rem; font-weight: 700; }
+.guided-disclosure summary, .request-tools summary { cursor: pointer; color: var(--green-dark); font-weight: 700; }
+.guided-disclosure[open] summary, .request-tools[open] summary { margin-bottom: .65rem; }
+.request-guide { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; background: var(--soft); border-radius: 9px; padding: .85rem; margin-block: .85rem; }
+.request-tools { margin-bottom: 1rem; }

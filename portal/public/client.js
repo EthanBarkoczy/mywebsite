@@ -2,13 +2,14 @@
 
 const view = document.querySelector('#view');
 const announcement = document.querySelector('#announcement');
-const pages = ['overview', 'requests', 'appointments', 'billing'];
+const pages = ['overview', 'requests', 'appointments', 'billing', 'care'];
 const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'America/Denver' });
+const timeFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Denver' });
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const statusLabels = {
-  active: 'Active', paused: 'Paused', open: 'Open', waiting: 'Waiting', closed: 'Closed',
+  active: 'Active', paused: 'Paused', open: 'Received', inProgress: 'In progress', waiting: 'Waiting on you', review: 'Ready to review', closed: 'Closed', approved: 'Approved', changes: 'Changes requested',
   requested: 'Requested', confirmed: 'Confirmed', declined: 'Declined', sent: 'Sent', paid: 'Paid',
-  published: 'Issued', issued: 'Issued', ready: 'Available', overdue: 'Overdue', void: 'Void',
+  published: 'Published', issued: 'Issued', ready: 'Available', overdue: 'Overdue', void: 'Void',
 };
 let user;
 let data;
@@ -39,15 +40,18 @@ function publicWebsite(value) {
   }
 }
 function current() {
-  const key = location.hash.slice(1);
+  const [key] = location.hash.slice(1).split('/');
   return pages.includes(key) ? key : 'overview';
 }
-function pageTitle(index, title, summary) {
-  return '<header class="page-title"><p class="eyebrow">' + index + '</p><h1>' + title +
-    '</h1><p>' + summary + '</p></header>';
+function activityDate(value) {
+  const timestamp = new Date(value);
+  return Number.isNaN(timestamp.valueOf()) ? '' : timeFormat.format(timestamp);
 }
-function metric(url, n, label) {
-  return '<a class="card metric" href="#' + url + '"><strong>' + n + '</strong><span>' + label + ' ↗</span></a>';
+function ticketLink(ticket) {
+  return '#requests/' + encodeURIComponent(ticket.id);
+}
+function pageTitle(title, summary) {
+  return '<header class="page-title"><h1>' + title + '</h1><p>' + summary + '</p></header>';
 }
 function appointmentRow(item) {
   return '<li><div class="row-head"><span class="row-heading">' + escape(item.title) +
@@ -59,41 +63,99 @@ function newest(items) {
 }
 function overview() {
   const client = data.clients[0];
-  const activeRequests = data.tickets.filter((item) => item.status !== 'closed');
-  const pendingAppointments = data.appointments.filter((item) => item.status === 'requested');
-  const outstanding = data.documents.filter((item) => item.kind === 'invoice' && ['sent', 'issued', 'published', 'overdue', 'open'].includes(item.status));
   const site = publicWebsite(client?.website);
-  const recent = newest(data.tickets).slice(0, 3);
-  return '<header class="hero"><p class="eyebrow">Your website workspace</p><h1>Welcome, ' + escape(name()) +
-    '.</h1><p>Send a website request, ask for a time to talk, or find the paperwork for your account.</p></header>' +
-    '<section class="metrics" aria-label="Your activity">' + metric('requests', activeRequests.length, 'Open requests') +
-    metric('appointments', pendingAppointments.length, 'Pending appointments') + metric('billing', outstanding.length, 'Open invoices') + '</section>' +
-    '<div class="two-columns"><section class="card"><p class="eyebrow">01 / Website care</p><h2>Your website</h2>' +
-    (client ? '<p class="card-intro">' + escape(client.plan || 'Website care') + '</p><div class="inline">' +
-      (site ? '<a class="text-link" href="' + escape(site) + '" target="_blank" rel="noopener noreferrer">Visit site<span class="field-note"> (new tab)</span> ↗</a>' :
-        '<span class="muted">No website link added yet.</span>') + pill(client.status) + '</div>' :
-      empty('Your website details will appear here once they’re added.')) +
-    '</section><section class="card"><p class="eyebrow">02 / Support</p><h2>Recent requests</h2>' +
-    (recent.length ? '<ul class="rows">' + recent.map((item) => '<li><div class="row-head"><span class="row-heading">' +
-      escape(item.subject) + '</span>' + pill(item.status) + '</div></li>').join('') + '</ul>' : empty('You haven’t sent a request yet.')) +
-    '<p><a class="text-link" href="#requests">Open support requests</a></p></section></div>';
+  const needsReply = newest(data.tickets).filter((item) => item.status === 'waiting' ||
+    (item.status === 'review' && (!item.review || !reviewDecision(item))));
+  const outstanding = data.documents.filter((item) => item.kind === 'invoice' && item.status === 'sent')
+    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+  const recent = newest(data.tickets).slice(0, 4);
+  const latestReport = sortedReports()[0];
+  const requestRow = (item) => '<li><div class="row-head"><a class="text-link" href="' +
+    escape(ticketLink(item)) + '">' + escape(item.subject) + '</a>' + pill(requestStatus(item)) + '</div></li>';
+  const invoice = outstanding[0];
+  const pay = invoice && invoicePaymentUrl(invoice, 'invoice');
+  const invoiceRow = invoice ? '<li><div class="row-head"><a class="text-link" href="#billing">Invoice ' +
+    escape(invoice.number) + '</a><strong>' + amount(invoice.totalCents) + '</strong></div>' +
+    (invoice.due ? '<p class="meta">Due ' + escape(date(invoice.due)) + '</p>' : '') +
+    (pay ? '<a class="button" href="' + escape(pay) + '" rel="noreferrer">Pay invoice</a>' : '') + '</li>' : '';
+  return '<header class="page-title overview-heading"><div><h1>' + escape(name()) + '</h1>' +
+    (site ? '<a class="text-link" href="' + escape(site) + '" target="_blank" rel="noopener noreferrer">Visit your website ↗</a>' : '') +
+    '</div><a class="button primary" href="#requests">Request a website change</a></header>' +
+    '<div class="two-columns"><section class="card"><h2>Needs your attention</h2>' +
+    (needsReply.length || invoice ? '<ul class="rows">' + needsReply.map(requestRow).join('') + invoiceRow + '</ul>' :
+      empty('You’re all caught up.')) + '</section><section class="card"><h2>Recent requests</h2>' +
+    (recent.length ? '<ul class="rows">' + recent.map(requestRow).join('') + '</ul>' : empty('You haven’t sent a request yet.')) +
+    '<p><a class="text-link" href="#requests">See all requests</a></p></section></div>' +
+    (client?.plan || latestReport ? '<section class="card plan-summary"><h2>Website care</h2>' +
+      (client?.plan ? '<p>' + escape(client.plan) + '</p>' : '') +
+      (latestReport ? '<p><a class="text-link" href="#care">Read the ' + escape(reportMonth(latestReport)) + ' care summary</a></p>' : '') +
+      '</section>' : '');
+}
+function reportMonth(report) {
+  return new Intl.DateTimeFormat('en-US', {month: 'long', year: 'numeric', timeZone: 'UTC'})
+    .format(new Date(report.month + '-01T12:00:00Z'));
+}
+function sortedReports() {
+  return [...data.careReports].sort((a, b) => b.month.localeCompare(a.month));
+}
+function care() {
+  const reports = sortedReports();
+  return pageTitle('Website care', 'See the work completed on your website each month.') +
+    (reports.length ? '<div class="stack">' + reports.map((report) =>
+      '<article class="card"><h2>' + escape(reportMonth(report)) + '</h2><p class="prose">' +
+      escape(report.summary) + '</p>' + (report.nextSteps ? '<h3>Next steps</h3><p class="prose">' +
+        escape(report.nextSteps) + '</p>' : '') + '</article>').join('') + '</div>' :
+      empty('Your care summaries will appear here when they’re published.'));
+}
+function reviewDecision(ticket) {
+  return data.messages.find(message => message.ticketId === ticket.id &&
+    message.reviewId === ticket.review?.id && message.reviewDecision);
+}
+function requestStatus(ticket) {
+  return ticket.status === 'review' ? reviewDecision(ticket)?.reviewDecision || ticket.status : ticket.status;
+}
+function reviewPanel(ticket) {
+  const preview = publicWebsite(ticket.review?.url);
+  if (ticket.status !== 'review' || !preview || reviewDecision(ticket)) return '';
+  return '<div class="entry"><h3>Review version ' + escape(ticket.review.version) + '</h3>' +
+    '<p><a class="button" target="_blank" rel="noopener noreferrer" href="' + escape(preview) + '">Open preview ↗</a></p>' +
+    '<form class="stack" data-action="decideReview" data-id="' + escape(ticket.id) + '">' +
+    '<input type="hidden" name="reviewId" value="' + escape(ticket.review.id) + '">' +
+    '<label>Feedback<textarea name="feedback" maxlength="2500" rows="3"></textarea></label>' +
+    '<div class="inline"><button class="button primary" name="reviewDecision" value="approved" type="submit">Approve version</button>' +
+    '<button class="button" name="reviewDecision" value="changes" type="submit">Request changes</button></div></form></div>';
 }
 function thread(ticket) {
+  const routed = location.hash === ticketLink(ticket);
+  const page = publicWebsite(ticket.page);
   const replies = newest(data.messages.filter((m) => m.ticketId === ticket.id && !m.internal)).reverse();
-  return '<li><details class="thread" data-ticket="' + escape(ticket.id) + '"' + (expanded === ticket.id ? ' open' : '') +
-    '><summary><span class="row-heading">' + escape(ticket.subject) + '</span> ' + pill(ticket.status) +
-    '</summary><p class="meta">Opened ' + escape(date(ticket.createdAt)) + '</p><p class="prose">' + escape(ticket.body) + '</p>' +
+  return '<li><details class="thread" data-ticket="' + escape(ticket.id) + '"' + (routed || expanded === ticket.id ? ' open' : '') +
+    '><summary><span class="row-heading">' + escape(ticket.subject) + '</span> ' + pill(requestStatus(ticket)) +
+    '</summary><p class="meta">Opened ' + escape(date(ticket.createdAt)) +
+    (ticket.requestedBy ? ' · Requested by ' + escape(date(ticket.requestedBy)) : '') + '</p>' +
+    (ticket.statusChangedAt ? '<p class="meta">Status updated ' + escape(activityDate(ticket.statusChangedAt)) + '</p>' : '') +
+    (page ? '<p><a class="text-link" href="' + escape(page) + '" target="_blank" rel="noopener noreferrer">Related page ↗</a></p>' : '') + '<p class="prose">' + escape(ticket.body) + '</p>' +
     replies.map((m) => '<div class="entry"><span class="row-heading">' + escape(m.author || 'Update') + '</span><p class="meta">' +
-      escape(date(m.createdAt)) + '</p><p class="prose">' + escape(m.body) + '</p></div>').join('') +
-    (ticket.status === 'closed' ? '<p class="field-note">This request is closed. Use the new request form if you need more help.</p>' :
+      escape(activityDate(m.createdAt)) + '</p>' +
+      (m.preview ? '<p>Preview version ' + escape(m.preview.version) + '</p>' : '') +
+      (m.reviewDecision ? '<p>' + (m.reviewDecision === 'approved' ? 'Approved version ' : 'Requested changes to version ') +
+        escape(m.reviewVersion) + '</p>' : '') +
+      '<p class="prose">' + escape(m.body) + '</p></div>').join('') + reviewPanel(ticket) +
+    (ticket.publication ? '<div class="entry"><h3>Published change</h3><p class="prose">' +
+      escape(ticket.publication.summary) + '</p><a class="text-link" href="' + escape(publicWebsite(ticket.publication.url)) +
+      '" target="_blank" rel="noopener noreferrer">Open live page ↗</a></div>' : '') +
+    (['closed', 'published'].includes(ticket.status) ? '<p class="field-note">This request is complete. Use the new request form if you need more help.</p>' :
       '<form class="stack" data-action="reply" data-id="' + escape(ticket.id) +
       '"><label>Add a reply to ' + escape(ticket.subject) + '<textarea name="body" required maxlength="6000" rows="3"></textarea></label>' +
       '<div><button class="button" type="submit">Send reply</button></div></form>') + '</details></li>';
 }
 function requests() {
-  return pageTitle('01 / Support', 'Support requests', 'Send a question or request a change to your website.') +
-    '<div class="two-columns"><section class="card"><h2>Start a request</h2><p class="card-intro">Include the page or link and what you’d like to change.</p>' +
-    '<form class="stack" data-action="newTicket"><label>Subject<input name="subject" required maxlength="160" placeholder="Example: Update my business hours"></label>' +
+  return pageTitle('Support requests', 'Send a question or request a change to your website.') +
+    '<div class="two-columns"><section class="card"><h2>Start a request</h2><p class="card-intro">Tell us what you need and where it applies.</p>' +
+    '<form class="stack" data-action="newTicket"><label>What do you need?<select name="category">' +
+    '<option value="content">Change website content</option><option value="broken">Report something broken</option><option value="question">Ask a question</option></select></label>' +
+    '<label>Page URL (optional)<input name="page" type="url" maxlength="500" placeholder="https://"></label>' +
+    '<label>Requested date (optional)<input name="requestedBy" type="date"></label><label>Subject<input name="subject" required maxlength="160" placeholder="Example: Update my business hours"></label>' +
     '<label>Details<textarea name="body" required maxlength="6000" rows="5" placeholder="What can we help with?"></textarea></label>' +
     '<div><button class="button primary" type="submit">Submit request</button></div></form></section>' +
     '<section class="card"><h2>Your requests</h2><p class="card-intro">Open a request to see replies and status.</p>' +
@@ -101,7 +163,7 @@ function requests() {
       empty('Your support conversations will appear here.')) + '</section></div>';
 }
 function appointments() {
-  return pageTitle('02 / Scheduling', 'Appointments', 'Ask for a time to talk through work on your site.') +
+  return pageTitle('Appointments', 'Ask for a time to talk through work on your site.') +
     '<div class="two-columns"><section class="card"><h2>Request a meeting</h2><p class="card-intro">This is a request, not a booking. Check here for confirmation from Cortelis.</p>' +
     '<form class="stack" data-action="requestAppointment"><label>What would you like to discuss?<input name="title" required maxlength="160" placeholder="Example: Plans for my new services page"></label>' +
     '<label>Preferred date, time, and time zone<input name="preferred" required maxlength="180" placeholder="Example: Dec 17, 2–4 p.m. Mountain"></label>' +
@@ -141,7 +203,7 @@ function documentList(items, kind) {
 function billing() {
   const invoices = data.documents.filter((item) => item.kind === 'invoice' && item.status !== 'draft');
   const receipts = data.documents.filter((item) => item.kind === 'receipt' && item.status !== 'draft');
-  return pageTitle('03 / Billing', 'Invoices &amp; receipts', 'Pay eligible invoices securely on Stripe or open a printable copy of your records.') +
+  return pageTitle('Invoices &amp; receipts', 'Pay eligible invoices securely on Stripe or open a printable copy of your records.') +
     '<div class="bill-grid"><section class="card"><p class="eyebrow">Payment requests</p><h2>Invoices</h2>' + documentList(invoices, 'invoice') +
     '</section><section class="card"><p class="eyebrow">Payment records</p><h2>Receipts</h2>' + documentList(receipts, 'receipt') + '</section></div>';
 }
@@ -159,9 +221,17 @@ function render(focus = false) {
     if (link.dataset.view === key) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  view.innerHTML = {overview, requests, appointments, billing}[key]();
+  view.innerHTML = {overview, requests, appointments, billing, care}[key]();
   view.setAttribute('aria-busy', 'false');
   const heading = view.querySelector('h1');
+  if (focus && key === 'requests' && location.hash.includes('/')) {
+    const thread = [...view.querySelectorAll('details[data-ticket]')].find((item) =>
+      location.hash === ticketLink({id: item.dataset.ticket}));
+    if (thread) {
+      thread.querySelector('summary').focus();
+      return;
+    }
+  }
   if (heading && focus) {
     heading.tabIndex = -1;
     heading.focus();
@@ -184,8 +254,8 @@ async function request(url, body) {
 async function refresh() {
   const raw = await request('/api/data');
   if (!raw) return;
-  const {clients = [], tickets = [], messages = [], appointments = [], documents = []} = raw;
-  data = {clients, tickets, messages, appointments, documents};
+  const {clients = [], tickets = [], messages = [], appointments = [], documents = [], careReports = []} = raw;
+  data = {clients, tickets, messages, appointments, documents, careReports};
   document.querySelector('#workspace-name').textContent = name();
   document.querySelector('#initials').textContent = name().trim().split(/\s+/).slice(0, 2).map((word) => word[0] || '').join('').toUpperCase();
   document.querySelector('.account').hidden = false;
@@ -237,7 +307,8 @@ view.addEventListener('submit', async (event) => {
   if (pending) return;
   const action = form.dataset.action;
   const payload = Object.fromEntries([...new FormData(form)].map(([key, val]) => [key, String(val).trim()]));
-  const button = form.querySelector('button[type="submit"]');
+  const button = event.submitter || form.querySelector('button[type="submit"]');
+  if (action === 'decideReview') payload.reviewDecision = button.value;
   if ((('title' in payload) && !payload.title) || (('subject' in payload) && !payload.subject) ||
       (('body' in payload) && !payload.body) || (('preferred' in payload) && !payload.preferred)) {
     showNotice('Please fill in the required fields before sending.', true);
@@ -254,18 +325,18 @@ view.addEventListener('submit', async (event) => {
     saved = true;
     // Clear the form only once the server accepts the action, even if the refresh fails.
     form.reset();
-    if (action === 'reply') expanded = payload.id;
+    if (action === 'reply' || action === 'decideReview') expanded = payload.id;
     if (action === 'newTicket' && result.ticket?.id) expanded = result.ticket.id;
     await refresh();
     render();
-    if (action === 'reply') {
+    if (action === 'reply' || action === 'decideReview') {
       const selector = '[data-ticket="' + CSS.escape(payload.id) + '"] summary';
       view.querySelector(selector)?.focus();
     } else {
       view.querySelector('.page-title h1')?.setAttribute('tabindex', '-1');
       view.querySelector('.page-title h1')?.focus();
     }
-    showNotice({ newTicket: 'Your support request was submitted.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
+    showNotice({ newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
   } catch (err) {
     showNotice(saved ? 'Saved, but the workspace could not refresh. Reload to see the update.' :
       err instanceof SyntaxError || err instanceof TypeError ? 'Could not reach the portal. Please try again.' : err.message, true);

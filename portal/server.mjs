@@ -19,7 +19,7 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const emailPattern = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const values = {
-  ticket: ["open","waiting","closed"], task: ["todo","doing","done"],
+  ticket: ["open","inProgress","waiting","review","published","closed"], task: ["todo","doing","done"],
   appointment:["requested","confirmed","declined"], client:["active","paused"]
 };
 
@@ -122,7 +122,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       env.GMAIL_REFRESH_TOKEN || env.RESEND_API_KEY || env.RESEND_WEBHOOK_SECRET))
     throw new Error("Client deployments cannot use owner bootstrap, payment, or mail credentials.");
   const allowedClientAssets = new Set(["cortelis-mark.webp","login.js","login.css","client.js","client.css","print.js","print.css"]);
-  const clientActions = new Set(["newTicket","reply","requestAppointment"]);
+  const clientActions = new Set(["newTicket","reply","requestAppointment","decideReview"]);
   if (env.VERCEL === "1" && (!env.DATABASE_URL || env.PORTAL_DEMO === "1"))
     throw new Error("Vercel requires DATABASE_URL and demo mode off.");
   if (production && (!env.PORTAL_ORIGIN || !origin.startsWith("https://") || (!env.DATABASE_URL && !pool &&
@@ -225,7 +225,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   }
   async function scoped(user) {
     if (user.role === "owner")
-      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)],["stripeDashboardAccount",stripe ? env.STRIPE_INVOICE_ACCOUNT : null]]);
+      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents","careReports"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)],["stripeDashboardAccount",stripe ? env.STRIPE_INVOICE_ACCOUNT : null]]);
     const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,voidRequest,voidedAt,voidedBy,replacementId,replacesInvoiceNumber,replacesInvoiceId,...doc })=>doc);
     const tickets = (await list("tickets",user.clientId));
     const {id,name,email,website,plan,status} = await get("clients",user.clientId) || {};
@@ -234,7 +234,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       // Intake emails remain private, even if assigned for owner organization.
       tickets: tickets.filter(t=>t.source==="portal"),
       messages: (await list("messages",user.clientId)).filter(m=>!m.internal && tickets.some(t=>t.id===m.ticketId && t.source==="portal")),
-      tasks:[], appointments:(await list("appointments",user.clientId)), documents:docs
+      tasks:[], careReports:(await list("careReports",user.clientId)).filter(report=>report.publishedAt), appointments:(await list("appointments",user.clientId)), documents:docs
     };
   }
   // Called inside the client-create transaction so onboarding either saves
@@ -350,14 +350,84 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         (await db.run("DELETE FROM records WHERE kind='tasks' AND id=?",t.id));
         return {};
       }
+      case "publishCareReport": {
+        owner(user);
+        const client = await requireRecord("clients",body.id);
+        const month = str(body.month,7,"Reporting month");
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > studioDate().slice(0,7))
+          fail(400,"Choose a current or past reporting month.");
+        const summary = str(body.summary,6000,"Work completed");
+        const nextSteps = str(body.nextSteps,2500,"Next steps",false);
+        return await transaction(async () => {
+          const existing = (await list("careReports",client.id)).find(report=>report.month===month);
+          return {report:await put("careReports",{
+            ...existing, clientId:client.id, month, summary, nextSteps,
+            publishedAt:existing?.publishedAt || now()
+          })};
+        });
+      }
       case "newTicket": {
         clientUser(user);
-        return { ticket:(await put("tickets",{clientId:user.clientId,subject:str(body.subject,160,"Subject"),body:str(body.body,6000,"Question"),status:"open",source:"portal",from:user.email})) };
+        const category = option(body.category ?? "question", ["content","broken","question"]);
+        const page = website(body.page);
+        const requestedBy = date(body.requestedBy,"Requested date");
+        return { ticket:await put("tickets",{
+          clientId:user.clientId, subject:str(body.subject,160,"Subject"), body:str(body.body,6000,"Details"),
+          category, page, requestedBy, status:"open", source:"portal", from:user.email
+        }) };
       }
+      case "sendReview":
+      case "publishChange":
       case "ticketStatus": {
         owner(user);
-        const t = (await requireRecord("tickets",body.id));
-        return {ticket:(await put("tickets",{...t,status:option(body.status,values.ticket)}))};
+        return await transaction(async () => {
+          const t = await requireRecord("tickets",body.id);
+          if (body.action === "ticketStatus") {
+            const status = option(body.status,values.ticket);
+            if (t.source === "portal" && ["review","published"].includes(status))
+              fail(409,"Use Send preview or Record publication.");
+            return {ticket:await put("tickets",{...t,status,statusChangedAt:now()})};
+          }
+          if (t.source !== "portal" || ["closed","published"].includes(t.status))
+            fail(409,"Use an active portal request.");
+          const url = website(body.url);
+          if (!url) fail(400,"Enter the website URL.");
+          const summary = str(body.summary,2500,"Summary");
+          if (body.action === "sendReview") {
+            const review = {id:randomUUID(),version:(t.review?.version || 0)+1,url,summary};
+            const message = {clientId:t.clientId,ticketId:t.id,author:user.name,authorRole:"owner",internal:false,
+              body:summary,preview:{...review}};
+            await put("messages",message);
+            return {ticket:await put("tickets",{...t,review,status:"review",statusChangedAt:now()})};
+          }
+          if ((t.review?.id || "") !== (body.reviewId ?? ""))
+            fail(409,"The preview changed. Refresh the request before recording publication.");
+          if (t.review) {
+            const approved = (await list("messages",t.clientId)).some(m=>m.ticketId===t.id &&
+              m.reviewId===t.review.id && m.reviewDecision==="approved" && m.authorRole==="client" && !m.internal);
+            if (!approved) fail(409,"The client must approve the current preview before publication.");
+          }
+          return {ticket:await put("tickets",{...t,publication:{url,summary},status:"published",statusChangedAt:now()})};
+        });
+      }
+      case "decideReview": {
+        clientUser(user);
+        return await transaction(async () => {
+          const t = await requireRecord("tickets",body.id,user);
+          if (t.source !== "portal" || t.status !== "review" || !t.review || t.review.id !== body.reviewId)
+            fail(409,"This preview is no longer awaiting review. Refresh to see the current request.");
+          const decision = option(body.reviewDecision,["approved","changes"]);
+          const previous = (await list("messages",user.clientId)).find(m=>m.ticketId===t.id &&
+            m.reviewId===t.review.id && m.reviewDecision && m.authorRole==="client" && !m.internal);
+          if (previous) {
+            if (previous.reviewDecision===decision) return {message:previous};
+            fail(409,"A decision has already been recorded for this preview.");
+          }
+          const feedback = str(body.feedback,2500,"Feedback",decision==="changes");
+          return {message:await put("messages",{clientId:t.clientId,ticketId:t.id,author:user.name,authorRole:"client",
+            internal:false,reviewId:t.review.id,reviewDecision:decision,reviewVersion:t.review.version,
+            body:feedback || "Approved this preview."})};
+        });
       }
       case "assignTicket": {
         owner(user);
@@ -375,8 +445,12 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         const internal = user.role === "owner" && (body.internal === true || t.source === "email");
         const messageBody = str(body.body,6000,"Reply");
         return (await transaction(async () => {
-          if (user.role === "client" && t.status !== "open") (await put("tickets",{...t,status:"open"}));
-          return {message:(await put("messages",{clientId:t.clientId,ticketId:t.id,body:messageBody,author:user.name,internal}))};
+          const current = await requireRecord("tickets",t.id,user);
+          if (user.role === "client") {
+            if (["closed","published"].includes(current.status)) fail(409,"This request is complete. Start a new request if you need more help.");
+            if (current.status === "waiting") await put("tickets",{...current,status:"open",statusChangedAt:now()});
+          }
+          return {message:(await put("messages",{clientId:t.clientId,ticketId:t.id,body:messageBody,author:user.name,authorRole:user.role,internal}))};
         }));
       }
       case "emailReply": {

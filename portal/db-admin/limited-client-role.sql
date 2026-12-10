@@ -49,6 +49,7 @@ DROP POLICY IF EXISTS cortelis_client_read ON public.records;
 CREATE POLICY cortelis_client_read ON public.records FOR SELECT TO cortelis_client_runtime
   USING ("clientId" IS NOT NULL AND (
     kind IN ('clients','appointments')
+    OR (kind='careReports' AND data->>'publishedAt' IS NOT NULL)
     OR (kind='tickets' AND data->>'source'='portal')
     OR (kind='messages' AND data->>'internal'='false')
     OR (kind='documents' AND (data->>'status' IN ('sent','paid')

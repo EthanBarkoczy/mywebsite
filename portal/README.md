@@ -170,6 +170,18 @@ either site's source. Use the database provider's server-only project
 connection and review database scope and backups before storing real
 customer data.
 
+### Website change approval
+
+From an active portal request, use **Send preview** to share a version-specific staging URL and a summary. The client can approve the current version or request changes with feedback. A revised preview requires a fresh decision. Review decisions stay in the request conversation and appear in the owner's **Today** queue.
+
+After deploying the change through the website's normal workflow, use **Record publication** to share the live page and completion summary. If a preview was shared, the current version must have client approval. For a small edit that does not need review, record publication directly. Preview links use the access settings of the staging host.
+
+### Website care summaries
+
+In the owner workspace, open **Clients**, select a client, and choose **Write summary**. Enter the reporting month, completed work, and optional next steps. Publishing makes the summary visible under **Website care** for that client. Publishing again for the same month updates that record. The summary is shared in the portal and can be reviewed there by the client.
+
+For an existing split deployment, reapply `db-admin/limited-client-role.sql` as the schema owner so the limited client role can read published reports. The client role cannot write care summaries.
+
 #### Limit the customer database connection before deploying
 
 The database owner must first install the existing schema and then apply
