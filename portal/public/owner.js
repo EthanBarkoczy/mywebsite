@@ -17,7 +17,7 @@ const pretty = {
 };
 const state = {
   tab:'overview', ticketId:null, inboxFilter:'active', clientFilter:'', documentsFilter:'', checklistFilter:'all', workClient:'',
-  user:null, data:{clients:[], tickets:[], messages:[], tasks:[], appointments:[], documents:[], mailMode:'',gmailConnectAvailable:false,stripeInvoicing:false,stripeVerificationAvailable:false},
+  user:null, data:{clients:[], tickets:[], messages:[], tasks:[], appointments:[], documents:[], mailMode:'',gmailConnectAvailable:false,stripeInvoicing:false,stripeVerificationAvailable:false,stripeDashboardAccount:''},
 };
 let noticeTimer;
 const html = (value = '') => String(value ?? '').replace(/[&<>"']/g, a => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[a]);
@@ -98,6 +98,7 @@ async function load() {
   for (const key of ['clients','tickets','messages','tasks','appointments','documents'])
     state.data[key] = getArray(response[key]);
   state.data.mailMode = typeof response.mailMode === 'string' ? response.mailMode : '';
+  state.data.stripeDashboardAccount = /^acct_[a-z0-9]+$/i.test(response.stripeDashboardAccount || '') ? response.stripeDashboardAccount : '';
   for (const key of ['gmailConnectAvailable','stripeInvoicing','stripeVerificationAvailable'])
     state.data[key] = response[key] === true;
 }
@@ -223,21 +224,49 @@ function work() {
   });
   return head('Website work','Prioritize what needs to happen next across all client websites.',actionButton('newTask','Add website task',state.workClient,''))+`<div class="filter-bar"><label>Client<select id="work-client-filter">${clientsOptions(state.workClient,'All clients')}</select></label></div><div class="kanban">${columns.join('')}</div>`;
 }
+// The Dashboard owns Stripe refunds; the portal never asks for card details or
+// silently expands the restricted key's payment permissions.
+function stripeInvoiceDashboard(doc) {
+  const account = state.data.stripeDashboardAccount;
+  if (!/^acct_[a-z0-9]+$/i.test(account || '') || !/^in_[a-z0-9]+$/i.test(doc.stripeInvoiceId || '')) return '';
+  return 'https://dashboard.stripe.com/' + account + '/invoices/' + doc.stripeInvoiceId;
+}
+function invoiceActions(doc) {
+  if (doc.kind !== 'invoice' || doc.deliveryHold || doc.status === 'void') return '';
+  const stripe = stripeInvoiceDashboard(doc);
+  if (doc.status === 'paid') {
+    if (stripe) return actionButton('stripeRefund','Refund in Stripe',doc.id);
+    if (!doc.stripeStartedAt && !doc.stripeInvoiceId && (doc.refundedCents || 0) < doc.totalCents)
+      return actionButton('recordRefund','Record external refund',doc.id);
+    return '';
+  }
+  if (doc.voidRequest) return actionButton(doc.voidRequest,'Retry ' + (doc.voidRequest === 'replaceInvoice' ? 'replacement' : 'cancellation'),doc.id) +
+    (stripe ? `<a class="button secondary small" href="${stripe}" target="_blank" rel="noopener noreferrer">Review in Stripe</a>` : '');
+  if (doc.stripeStartedAt && !doc.stripeInvoiceId) return '';
+  return (['draft','sent'].includes(doc.status) ? actionButton('cancelInvoice',doc.status==='draft' ? 'Cancel draft' : 'Cancel invoice',doc.id) : '') +
+    (doc.status === 'sent' ? actionButton('replaceInvoice','Edit via replacement',doc.id) : '');
+}
 function billing() {
   const documents = sortedNewest(state.data.documents).filter(d=>!state.documentsFilter||d.kind===state.documentsFilter);
   const entries = documents.map(d=>[
     `<strong>${html(d.number || 'Draft')}</strong><span class="meta">${html(label(d.kind))}</span>`,
     html(cname(d.clientId)),html(d.paidOn ? fmtDate(d.paidOn) : d.due ? fmtDate(d.due) : (d.issuedAt ? fmtDate(d.issuedAt) : 'Not set')),money(d.totalCents),
-    pill(d.status)+(d.stripeInvoiceUrl ? '<span class="meta">Stripe invoice</span>' : '')+(d.deliveryHold ? '<span class="meta">Check Gmail Sent</span>' : ''),
+    pill(d.status)+(d.stripeInvoiceId ? '<span class="meta">Stripe invoice</span>' : '')+
+    (d.deliveryHold ? '<span class="meta">Check Gmail Sent</span>' : '')+
+    (d.voidRequest ? '<span class="meta">Cancellation awaiting Stripe confirmation</span>' : '')+
+    (d.replacesInvoiceNumber ? '<span class="meta">Replaces '+html(d.replacesInvoiceNumber)+'</span>' : '')+
+    (d.refundedCents ? '<span class="meta">External refunds recorded: '+money(d.refundedCents)+'</span>' : ''),
+
     `<div class="tools"><a class="button secondary small" href="/document/${encodeURIComponent(d.id)}" target="_blank" rel="noopener">View / print</a>
     ${d.deliveryHold
       ? actionButton('resolveSent','Confirm sent',d.id)+actionButton('resolveNotSent','Confirm not sent',d.id)
-      : `${d.status==='draft' ? (d.kind==='receipt' ? actionButton('editReceipt','Edit receipt draft',d.id)+actionButton('publishReceipt','Publish without email',d.id) : (d.stripeStartedAt ? '' : actionButton('editInvoice','Edit draft',d.id)+actionButton('publishInvoice','Publish without email',d.id))) : ''}
+      : d.voidRequest ? '' : `${d.status==='draft' ? (d.kind==='receipt' ? actionButton('editReceipt','Edit receipt draft',d.id)+actionButton('publishReceipt','Publish without email',d.id) : (d.stripeStartedAt ? '' : actionButton('editInvoice','Edit draft',d.id)+actionButton('publishInvoice','Publish without email',d.id))) : ''}
       ${d.status!=='void' && !d.mailId ? actionButton('sendDoc',d.kind==='receipt'?'Email receipt':'Email invoice',d.id) : ''}`}
-    ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold && !d.stripeStartedAt ? actionButton('payment','Record payment',d.id) : ''}</div>`,
+    ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold && !d.voidRequest && !d.stripeStartedAt ? actionButton('payment','Record payment',d.id) : ''}
+    ${invoiceActions(d)}</div>`,
   ]);
   const filters = `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
-  return head('Billing','Draft invoices, record payments you’ve received, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
+  return head('Billing','Manage invoices, record payments and refunds, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
     `<section class="panel" aria-label="Billing documents">${filters}${entries.length?table(['Document','Client','Date','Total','Status','Actions'],entries):empty('No documents here','Draft an invoice to get started. A receipt is created after you record payment.')}</section>`;
 }
 function appointments() {
@@ -326,6 +355,7 @@ function updateTotal() {
 const actionSuccess = {
   saveClient:'Client saved.', saveTask:'Website task saved.', ticketStatus:'Ticket status updated.',
   assignTicket:'Client account updated.', reply:'Message posted.', emailReply:'Email request sent to the mail service.',
+  cancelInvoice:'Invoice canceled. No email was sent.', replaceInvoice:'Original canceled. Review and send the replacement draft when ready.', recordRefund:'External refund recorded. No funds were moved.',
   draftInvoice:'Invoice draft saved.', publishInvoice:'Invoice published to the client portal.', sendDocument:'Document emailed.',
   recordPayment:'Payment recorded and a private receipt draft created.', saveReceipt:'Receipt draft saved.', publishReceipt:'Receipt published to the client portal.', resolveDocumentDelivery:'Email attempt resolved.', deleteTask:'Task removed.', appointmentStatus:'Appointment updated.',
 };
@@ -461,6 +491,33 @@ async function runCommand(command,id,button) {
         confirmedSent?'Confirm sent':'Clear send hold',{outcome:confirmedSent?'sent':'notSent'});
       break;
     }
+    case 'cancelInvoice':
+    case 'replaceInvoice': {
+      const doc = record('documents',id);
+      if (!doc) break;
+      const replacing = command === 'replaceInvoice';
+      const link = doc.stripeInvoiceId ? ' Its existing Stripe payment link will stop accepting payments.' : '';
+      confirmAction(command,id,replacing?'Cancel and replace invoice':'Cancel invoice',
+        `${doc.number} · ${money(doc.totalCents)}. This keeps the original as a canceled record.${link} ${replacing?'A new private draft will open for editing. ':''}No email will be sent.`,
+        replacing?'Cancel and draft replacement':'Cancel invoice');
+      break;
+    }
+    case 'stripeRefund': {
+      const doc = record('documents',id);
+      const link = doc && stripeInvoiceDashboard(doc);
+      if (link) showDialog('Refund in Stripe',`<div class="form-stack"><p>${html(doc.number)} · ${money(doc.totalCents)}. In Stripe, open the invoice’s credit-note action and, if Stripe collected the payment, choose a refund to the original payment method. You can choose a full or partial refund there.</p><p>Stripe confirms and tracks the refund. The invoice and original receipt stay unchanged in Cortelis.</p><div class="actions"><a class="button primary" href="${link}" target="_blank" rel="noopener noreferrer">Open invoice in Stripe</a><button class="button secondary" type="button" data-close>Close</button></div></div>`);
+      break;
+    }
+    case 'recordRefund': {
+      const doc = record('documents',id);
+      if (!doc) break;
+      const remaining = doc.totalCents-(doc.refundedCents || 0);
+      showDialog('Record an external refund',formMarkup('recordRefund',`<p>Record money already returned outside Stripe for ${html(doc.number)}. Available to record: <strong>${money(remaining)}</strong>. This does not move money or email the client.</p>
+        ${field('amount','Refund amount ($)','','required min="0.01" max="'+(remaining/100).toFixed(2)+'" step="0.01"','number')}
+        ${field('refundedOn','Refund date',localStudioDate(),'required','date')}
+        ${field('reference','Refund reference','','required maxlength="120" placeholder="e.g., Bank transfer reference"')}`,'Record refund',id));
+      break;
+    }
     case 'publishInvoice': {
       const doc = record('documents',id);
       if (doc) confirmAction('publishInvoice',id,'Publish invoice',`Make this ${money(doc.totalCents)} invoice available in the client portal for ${cname(doc.clientId)}. No email is sent.`,'Publish invoice');
@@ -539,6 +596,7 @@ document.addEventListener('submit',async event => {
       fields = {id:fields.id,clientId:fields.clientId,due:fields.due,lines:collectLines(form)};
       if (!fields.lines.every(l=>l.description && Number.isSafeInteger(l.quantity) && l.quantity>0 && Number.isSafeInteger(l.unitCents) && l.unitCents>=0) || !fields.lines.some(l=>l.unitCents>0)) throw new Error('Add a description, whole-number quantity, and valid price for every line.');
     }
+    if (action === 'recordRefund') fields = {id:fields.id,amountCents:dollarsToCents(fields.amount),refundedOn:fields.refundedOn,reference:fields.reference};
     if (action === 'invite') fields = {clientId:form.dataset.id};
     if (action === 'applyChecklist') fields = {clientId:form.dataset.id,template:fields.template};
     const creatingClient = action === 'saveClient' && !fields.id;
@@ -560,7 +618,8 @@ document.addEventListener('submit',async event => {
     if (action === 'applyChecklist') note = result.added ? `${result.added} task${result.added===1?'':'s'} added.` : 'No new tasks were needed.';
     if (creatingClient) note = result.added ? `Client created with ${result.added} starter task${result.added===1?'':'s'}.` : 'Client created.';
     setNotice(note || 'Saved.');
-    if (creatingClient && result.url) invitePanel(result.url);
+    if (action === 'replaceInvoice' && result.replacement?.status === 'draft') invoiceForm(result.replacement);
+    else if (creatingClient && result.url) invitePanel(result.url);
     else $('#workspace').focus({preventScroll:true});
   } catch (error) {
     // A Gmail timeout can persist a hold even though the request returned an

@@ -194,3 +194,21 @@ integration test applies the real policy SQL to disposable Postgres and
 checks both database and HTTP access. It does not touch hosted records.
 Before opening the branded address, verify which deployment is active, HTTPS,
 owner route denial, and the portal flow with test accounts.
+
+### Correcting invoices and handling refunds
+
+In the private workspace, open **Billing**. **Edit draft** changes an
+unissued invoice in place. **Cancel invoice** preserves the original record.
+For an issued, unpaid invoice use **Edit via replacement**: Cortelis cancels
+the original, then opens a new editable draft. Review and email it separately.
+For Stripe invoices, the old checkout must be void in Stripe before a
+replacement is created. If confirmation is interrupted, retry the same
+action; do not create a second invoice while verifying the first.
+
+Use **Refund in Stripe** on a paid Stripe invoice to open the exact invoice
+in the connected Stripe account. Issue the credit note and choose a full or
+partial refund in Stripe. Stripe handles the payout and its history; Cortelis
+does not automatically sync that refund back to the original invoice.
+For payments handled outside Stripe, use **Record external refund** only
+after returning the money. It records the date, amount, and reference without
+transferring funds, sending email, or rewriting the original receipt.

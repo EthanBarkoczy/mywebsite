@@ -4,9 +4,9 @@ export const money = cents => new Intl.NumberFormat("en-US", { style: "currency"
 const esc = val => String(val ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[c]);
 const date = val => val ? new Date(val.length === 10 ? val + "T12:00:00Z" : val).toLocaleDateString("en-US", { timeZone:"America/Denver", dateStyle:"medium" }) : "—";
 
-export function documentHtml(doc, client, issuer, isOwner) {
+export function documentHtml(doc, client, issuer, isOwner, manualRefunds = []) {
   const title = doc.kind === "receipt" ? "Receipt" : "Invoice";
-  const status = doc.kind === "receipt" && doc.status !== "draft" ? "Paid" : doc.status;
+  const status = doc.status === "void" ? "Canceled" : doc.kind === "receipt" && doc.status !== "draft" ? "Paid" : doc.status;
   const heading = title + " " + doc.number;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(heading)} | Cortelis Studio</title><link rel="stylesheet" href="/print.css"><script src="/print.js" defer></script></head>
 <body><div class="toolbar"><a href="${isOwner ? "/owner" : "/client"}">← Back to ${isOwner ? "workspace" : "portal"}</a><button type="button" id="print">Print or save PDF</button></div>
@@ -18,5 +18,7 @@ export function documentHtml(doc, client, issuer, isOwner) {
 ${doc.lines.map(line => `<tr><td>${esc(line.description)}</td><td>${line.quantity}</td><td>${money(line.unitCents)}</td><td>${money(line.quantity * line.unitCents)}</td></tr>`).join("")}</tbody></table>
 <p class="total">${doc.kind === "receipt" ? "Amount paid" : "Invoice total"} <strong>${money(doc.totalCents)}</strong></p>
 ${doc.kind === "receipt" ? `<p class="fine">Invoice: ${esc(doc.invoiceNumber)} · Payment method: ${esc(doc.method)}</p>${doc.reference ? `<p class="fine">Reference: ${esc(doc.reference)}</p>` : ""}${doc.notes ? `<section><h2>Notes</h2><p>${esc(doc.notes)}</p></section>` : ""}` : (doc.status === "sent" && doc.stripeInvoiceUrl ? `<section><h2>Pay this invoice</h2><p><a href="${esc(doc.stripeInvoiceUrl)}">Pay securely on Stripe</a></p></section>` : doc.status === "sent" && issuer.instructions ? `<section><h2>Payment instructions</h2><p>${esc(issuer.instructions)}</p></section>` : "")}
+${doc.kind === "invoice" && doc.refundedCents > 0 ? `<p class="total">Refund recorded <strong>${money(doc.refundedCents)}</strong></p>` : ""}
+${isOwner && manualRefunds.length ? `<section><h2>External refunds recorded</h2><ul>${manualRefunds.map(refund => `<li>${money(refund.amountCents)} · ${esc(date(refund.refundedOn))} · ${esc(refund.reference)}</li>`).join("")}</ul></section>` : ""}
 </main></body></html>`;
 }

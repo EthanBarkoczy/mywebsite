@@ -129,7 +129,9 @@ function documentList(items, kind) {
     return '<li><div class="row-head"><span class="row-heading">' + escape(item.number || kind) +
       '</span><strong>' + amount(item.totalCents) + '</strong></div><div class="inline"><p class="meta">' +
       escape(item.due && kind === 'invoice' && item.status !== 'paid' ? 'Due ' + date(item.due) : date(item.issuedAt)) +
-      '</p>' + pill(item.status) + '</div><div class="inline">' +
+      '</p>' + pill(item.status) + '</div>' +
+      (kind === 'invoice' && item.refundedCents > 0 ? '<p class="meta">Refund recorded: ' + amount(item.refundedCents) + '</p>' : '') +
+      '<div class="inline">' +
       (pay ? '<a class="button primary" href="' + escape(pay) + '" rel="noreferrer" aria-label="Pay invoice ' +
         invoiceNumber + ' on Stripe">Pay invoice</a>' : '') +
       '<a class="text-link" href="/document/' + escape(encodeURIComponent(item.id)) +

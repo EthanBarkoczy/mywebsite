@@ -46,6 +46,23 @@ export function buildStripe(env, fetcher) {
         throw new Error("Stripe invoice did not match the draft");
       return {stripeInvoiceId:saved.id,stripeCustomerId:customer.id,stripeInvoiceUrl:url.href};
     },
+    async voidInvoice(doc) {
+      await check();
+      const matches = invoice => invoice.id === doc.stripeInvoiceId &&
+        invoice.customer === doc.stripeCustomerId && invoice.livemode === true &&
+        invoice.currency === "usd" && invoice.metadata?.cortelis_document === doc.id;
+      const current = await stripe.invoices.retrieve(doc.stripeInvoiceId);
+      if (!matches(current)) throw new Error("Stripe invoice did not match");
+      if (current.status === "paid" || current.amount_paid > 0 || current.status === "uncollectible" ||
+          (current.status === "open" && current.amount_remaining !== doc.totalCents)) return "blocked";
+      if (current.status === "void") return "void";
+      if (current.status !== "open") return "blocked";
+      const result = await stripe.invoices.voidInvoice(current.id,{},{
+        idempotencyKey:"cortelis/" + doc.id + "/void",
+      });
+      if (!matches(result) || result.status !== "void") throw new Error("Stripe did not confirm void");
+      return "void";
+    },
     verify(raw,signature) {
       return stripe.webhooks.constructEvent(raw,signature,secret);
     },

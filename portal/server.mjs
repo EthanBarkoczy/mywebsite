@@ -225,8 +225,8 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   }
   async function scoped(user) {
     if (user.role === "owner")
-      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)]]);
-    const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,...doc })=>doc);
+      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)],["stripeDashboardAccount",stripe ? env.STRIPE_INVOICE_ACCOUNT : null]]);
+    const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,voidRequest,voidedAt,voidedBy,replacementId,replacesInvoiceNumber,replacesInvoiceId,...doc })=>doc);
     const tickets = (await list("tickets",user.clientId));
     const {id,name,email,website,plan,status} = await get("clients",user.clientId) || {};
     return {
@@ -270,7 +270,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   // Shared receipt workflow. Call inside a storage transaction so duplicate
   // payment notifications cannot create a second receipt.
   async function settleInvoice(d, paidOn, method, reference = "") {
-    const invoice = await put("documents",{...d,status:"paid",paidOn,issuedAt:d.issuedAt || now()});
+    const invoice = await put("documents",{...d,status:"paid",paidOn,voidRequest:null,issuedAt:d.issuedAt || now()});
     const receipt = await put("documents",{clientId:d.clientId,kind:"receipt",
       number:`REC-${String((await next("receipt"))).padStart(5,"0")}`,status:"draft",
       lines:d.lines,totalCents:d.totalCents,issuedAt:null,paidOn,method,notes:"",reference,
@@ -435,12 +435,93 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
             clientSnapshot:{name:c.name,email:c.email}}))};
         }));
       }
+      case "cancelInvoice":
+      case "replaceInvoice": {
+        owner(user);
+        const replaceInvoice = body.action === "replaceInvoice";
+        const finalize = async d => {
+          const replacement = replaceInvoice ? await put("documents",{
+            clientId:d.clientId,kind:"invoice",status:"draft",
+            number:`INV-${String((await next("invoice"))).padStart(5,"0")}`,
+            lines:d.lines,totalCents:d.totalCents,due:d.due >= studioDate() ? d.due : "",
+            issuedAt:null,clientSnapshot:d.clientSnapshot,
+            replacesInvoiceId:d.id,replacesInvoiceNumber:d.number,
+          }) : null;
+          const document = await put("documents",{...d,status:"void",voidedAt:now(),voidedBy:user.id,
+            voidRequest:null,stripeInvoiceUrl:null,...(replacement ? {replacementId:replacement.id} : {})});
+          return {document,...(replacement ? {replacement} : {})};
+        };
+        const claim = await transaction(async () => {
+          const d = await requireRecord("documents",body.id);
+          if (d.kind === "invoice" && d.status === "void" && replaceInvoice && d.replacementId)
+            return {done:{document:d,replacement:await requireRecord("documents",d.replacementId)}};
+          if (d.kind !== "invoice" || !["draft","sent"].includes(d.status) || (replaceInvoice && d.status !== "sent"))
+            fail(409,"Only an unpaid invoice can be canceled or replaced.");
+          if (d.deliveryHold) fail(409,"Resolve the email attempt first.");
+          if (!d.stripeStartedAt && !d.stripeInvoiceId) return {done:await finalize(d)};
+          if (!d.stripeInvoiceId || !stripe) fail(409,"Review the unfinished invoice in Stripe before changing it.");
+          // Freeze local writes until Stripe confirms. On a timeout the same
+          // action can be retried; it checks Stripe before submitting again.
+          if (d.voidRequest && d.voidRequest !== body.action)
+            fail(409,"Retry the original cancellation or replacement request.");
+          return {claim:await put("documents",{...d,voidRequest:body.action})};
+        });
+        if (claim.done) return claim.done;
+        let result;
+        try { result = await stripe.voidInvoice(claim.claim); }
+        catch { fail(502,"Stripe did not confirm cancellation. Retry the same action or review the invoice in Stripe. No replacement was created."); }
+        return transaction(async () => {
+          const d = await requireRecord("documents",body.id);
+          if (d.status === "void" && replaceInvoice && d.replacementId)
+            return {document:d,replacement:await requireRecord("documents",d.replacementId)};
+          if (d.status === "void" && !replaceInvoice) return {document:d};
+          if (result === "blocked" || d.status === "paid") {
+            // Return a conflict outside the transaction so the claim is cleared.
+            await put("documents",{...d,voidRequest:null});
+            return {conflict:true};
+          }
+          if (d.voidRequest !== body.action) fail(409,"The invoice changed. Refresh Billing.");
+          return finalize(d);
+        }).then(result => {
+          if (result.conflict) fail(409,"Stripe reports a payment or a status that prevents cancellation. Review the invoice in Stripe.");
+          return result;
+        });
+      }
+      case "recordRefund": {
+        owner(user);
+        const cents = body.amountCents;
+        if (!Number.isSafeInteger(cents) || cents < 1) fail(400,"Enter a valid refund amount.");
+        const reference = str(body.reference,120,"Refund reference");
+        const refundedOn = date(body.refundedOn,"Refund date",true);
+        if (refundedOn > studioDate()) fail(400,"Enter a refund date that is not in the future.");
+        return transaction(async () => {
+          const d = await requireRecord("documents",body.id);
+          if (d.kind !== "invoice" || d.status !== "paid" || d.stripeInvoiceId || d.stripeStartedAt)
+            fail(409,"Record only refunds for paid invoices handled outside Stripe.");
+          if (d.paidOn && refundedOn < d.paidOn) fail(400,"The refund cannot precede payment.");
+          const refunds = (await list("invoiceRefunds",d.clientId)).filter(r=>r.invoiceId===d.id);
+          const existing = refunds.find(r=>r.reference === reference);
+          if (existing) {
+            if (existing.amountCents !== cents || existing.refundedOn !== refundedOn) fail(409,"That refund reference was already used.");
+            return {document:d};
+          }
+          const refundedCents = (d.refundedCents || 0) + cents;
+          if (refunds.length >= 100 || refundedCents > d.totalCents)
+            fail(409,"The refund exceeds the remaining refundable amount, or the record limit was reached.");
+          // Refund references and actor IDs are private bookkeeping records.
+          await put("invoiceRefunds",{clientId:d.clientId,invoiceId:d.id,
+            reference,refundedOn,amountCents:cents,recordedAt:now(),recordedBy:user.id});
+          return {document:await put("documents",{...d,refundedCents})};
+        });
+      }
       case "publishInvoice": {
         owner(user);
-        const d = (await requireRecord("documents",body.id));
-        if (d.deliveryHold) fail(409,"Resolve the email attempt before publishing.");
-        if (d.stripeStartedAt) fail(409,"Use Email invoice to finish this Stripe invoice.");
-        return {document:(await draftToSent(d))};
+        return transaction(async () => {
+          const d = await requireRecord("documents",body.id);
+          if (d.deliveryHold || d.voidRequest) fail(409,"Resolve the pending invoice action before publishing.");
+          if (d.stripeStartedAt) fail(409,"Use Email invoice to finish this Stripe invoice.");
+          return {document:await draftToSent(d)};
+        });
       }
       case "saveReceipt": {
         owner(user);
@@ -488,7 +569,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         // sees this row and cannot send the same document at the same time.
         const {doc,client} = await transaction(async () => {
           const doc = await requireRecord("documents",body.id);
-          if (doc.status === "void") fail(409,"A void document cannot be sent.");
+          if (doc.status === "void" || doc.voidRequest) fail(409,"A canceled or pending-cancellation document cannot be sent.");
           if (doc.mailId) fail(409,"This document has already been accepted by the mail provider.");
           if (doc.deliveryHold) fail(409,"An email attempt is in progress or needs review.");
           const client = await requireRecord("clients",doc.clientId);
@@ -546,7 +627,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         return (await transaction(async () => {
           const d = (await requireRecord("documents",body.id));
           if (d.kind !== "invoice" || d.status !== "sent") fail(409,"Only a published, unpaid invoice can be marked paid.");
-          if (d.stripeStartedAt) fail(409,"Record outside payments on the Stripe invoice so its payment link closes.");
+          if (d.stripeStartedAt || d.voidRequest || d.deliveryHold) fail(409,"Resolve the pending invoice action, or record the outside payment on Stripe for a Stripe invoice.");
           return settleInvoice(d,paidOn,method);
         }));
       }
@@ -612,7 +693,10 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           if (user.role === "client" && d.status === "draft") fail(404,"Not found.");
           const client = d.clientSnapshot || (await requireRecord("clients",d.clientId));
           res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
-          return res.end(documentHtml(d,client,issuer,user.role === "owner"));
+          const isOwner = user.role === "owner";
+          const manualRefunds = isOwner && d.kind === "invoice" && d.refundedCents
+            ? (await list("invoiceRefunds",d.clientId)).filter(refund=>refund.invoiceId===d.id) : [];
+          return res.end(documentHtml(d,client,issuer,isOwner,manualRefunds));
         }
         fail(404,"Not found.");
       }
@@ -637,7 +721,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           if (!d.stripeInvoiceId) fail(409,"Awaiting invoice registration.");
           if (payment.id !== d.stripeInvoiceId || payment.customer !== d.stripeCustomerId ||
               payment.livemode !== true || payment.status !== "paid" || payment.currency !== "usd" ||
-              payment.amount_paid !== d.totalCents || payment.amount_remaining !== 0 || d.status === "paid") return;
+              payment.amount_paid !== d.totalCents || payment.amount_remaining !== 0 || ["paid","void"].includes(d.status)) return;
           const paidAt = new Date(Number(payment.status_transitions?.paid_at) * 1000);
           if (!Number.isFinite(paidAt.getTime()) || paidAt.getTime() <= 0) fail(409,"Missing Stripe payment date.");
           const paidOn = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Denver",year:"numeric",month:"2-digit",day:"2-digit"}).format(paidAt);
@@ -731,13 +815,13 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         if (!user) fail(401,"Sign in first.");
         if (clientOnly && !clientActions.has(body.action)) fail(403,"This action is not available in the client portal.");
         if ((await limited(loginScope+"actions:"+user.id,100,60_000))) fail(429,"Too many actions. Try again in a minute.");
-        const routesWithMail = ["sendDocument","emailReply"];
+        const routesWithProvider = ["sendDocument","emailReply","cancelInvoice","replaceInvoice"];
         const perform = async () => {
           const currentUser = await getUser(req);
           if (!currentUser) fail(401,"Sign in first.");
           return act(body,currentUser);
         };
-        const result = routesWithMail.includes(body.action) ? await perform() : await transaction(perform);
+        const result = routesWithProvider.includes(body.action) ? await perform() : await transaction(perform);
         return json(res,200,{ok:true,...result});
       }
       fail(404,"Not found.");
