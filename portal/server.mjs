@@ -588,6 +588,16 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       if (req.method === "GET") {
         if (path === "/health") return json(res,200,{ok:true});
         if (path === "/") return redirect(res,user ? (user.role==="owner"?"/owner":"/client") : "/login");
+        if (path === "/login" && clientOnly) {
+          // This is a navigation shortcut, not a shared sign-in. The protected
+          // owner project still receives and checks the owner's credentials.
+          const html = asset("login.html").toString("utf8").replace(
+            "<!-- Owner sign-in link: shown only on the public client sign-in page. -->",
+            '<p class="field-note"><a href="https://cortelis-workspace-cortelis.vercel.app/login" rel="noreferrer">Owner sign-in</a></p>',
+          );
+          res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
+          return res.end(html);
+        }
         if (path === "/login" || path === "/activate") return serve(res,"login.html");
         if (path === "/owner" || path === "/client")
           return !user ? redirect(res,"/login") : path !== "/" + user.role ? redirect(res,"/" + user.role) : serve(res,user.role + ".html");
