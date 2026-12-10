@@ -9,7 +9,7 @@ const dialogBody = $('#dialog-body');
 const notice = $('#notice');
 const labels = {overview:'Overview', inbox:'Inbox', clients:'Clients', work:'Website work', billing:'Billing', appointments:'Appointments'};
 const pretty = {
-  todo:'To do', doing:'In progress', done:'Done', open:'Open', waiting:'Waiting',
+  todo:'To do', doing:'In progress', done:'Done', open:'Open', waiting:'Waiting on client', inProgress:'In progress', review:'Ready for review', published:'Published',
   closed:'Closed', active:'Active', paused:'Paused', requested:'Requested',
   confirmed:'Confirmed', declined:'Declined', draft:'Draft', sent:'Sent',
   paid:'Paid', ready:'Ready', issued:'Issued', received:'Received', portal:'Client portal',
@@ -21,6 +21,9 @@ const state = {
 };
 let noticeTimer;
 const html = (value = '') => String(value ?? '').replace(/[&<>"']/g, a => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[a]);
+const ticketStatuses = ['open','inProgress','waiting','review','published','closed'];
+const requestCategories = {content:'Content change', broken:'Something broken', question:'Question'};
+const isActiveTicket = ticket => !['published','closed'].includes(ticket.status);
 const inSet = (value, options) => options.includes(value) ? value : '';
 const label = value => pretty[value] || value || 'Not set';
 const pill = value => `<span class="pill" data-state="${html(value)}">${html(label(value))}</span>`;
@@ -53,8 +56,9 @@ function head(title,subtitle,button = '',eyebrow = 'Cortelis Studio') {
 function section(title, content, link = '') {
   return `<section class="panel"><div class="panel-heading"><h2>${html(title)}</h2>${link}</div>${content}</section>`;
 }
-function row(title,sub,tail) {
-  return `<li class="row"><div class="row-main"><strong>${html(title)}</strong><span class="meta">${html(sub)}</span></div>${tail}</li>`;
+function row(title,sub,tail,href) {
+  const heading = href ? `<a href="${html(href)}"><strong>${html(title)}</strong></a>` : `<strong>${html(title)}</strong>`;
+  return `<li class="row"><div class="row-main">${heading}<span class="meta">${html(sub)}</span></div>${tail}</li>`;
 }
 function table(columns,rows) {
   return `<div class="table-scroll"><table><thead><tr>${columns.map(x => `<th scope="col">${html(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => '<tr>'+x.map(c => `<td>${c}</td>`).join('')+'</tr>').join('')}</tbody></table></div>`;
@@ -95,7 +99,7 @@ function linkedTicketLink(task) {
 async function load() {
   const response = await api('/api/data');
   // The records are lists, but provider availability switches are booleans.
-  for (const key of ['clients','tickets','messages','tasks','appointments','documents'])
+  for (const key of ['clients','tickets','messages','tasks','appointments','documents','careReports'])
     state.data[key] = getArray(response[key]);
   state.data.mailMode = typeof response.mailMode === 'string' ? response.mailMode : '';
   state.data.stripeDashboardAccount = /^acct_[a-z0-9]+$/i.test(response.stripeDashboardAccount || '') ? response.stripeDashboardAccount : '';
@@ -126,26 +130,37 @@ function render() {
 }
 // Each view builds a page from the latest data and delegates actions to the handlers below.
 function overview() {
-  const {clients,tickets,tasks,documents,appointments} = state.data;
-  const name = state.user?.name?.trim().split(/\s+/)[0];
-  const open = sortedNewest(tickets.filter(t => t.status !== 'closed'));
+  const {clients,tickets,tasks,documents,appointments,messages} = state.data;
+  const open = sortedNewest(tickets.filter(isActiveTicket));
+  const latestPublicReply = new Map();
+  for (const message of sortedNewest(messages)) {
+    if (!message.internal && !latestPublicReply.has(message.ticketId)) latestPublicReply.set(message.ticketId,message);
+  }
+  const needsReply = open.filter(t => {
+    if (['waiting','review'].includes(t.status)) return false;
+    const reply = latestPublicReply.get(t.id);
+    return reply?.authorRole === 'client' || (t.status === 'open' && reply?.authorRole !== 'owner');
+  });
+  const waiting = open.filter(t => ['waiting','review'].includes(t.status));
   const next = tasks.filter(t => t.status !== 'done').sort((x,y) => (x.due || '9999').localeCompare(y.due || '9999'));
-  const invoices = documents.filter(d => d.kind === 'invoice' && !['paid','draft','void'].includes(d.status));
+  const invoices = documents.filter(d => d.kind === 'invoice' && d.status === 'sent')
+    .sort((x,y) => (x.due || '9999').localeCompare(y.due || '9999'));
   const upcoming = appointments.filter(a => a.status === 'requested');
-  const stats = [
-    ['inbox',open.length,'Open requests','Portal and email'],
-    ['clients',clients.filter(c => c.status === 'active').length,'Active clients','Website care accounts'],
-    ['work',next.length,'Website to-dos','Across all clients'],
-    ['billing',money(invoices.reduce((sum,d) => sum + Number(d.totalCents || 0),0)),'Outstanding','Issued, unpaid invoices'],
-  ];
-  return `<header class="page-head hero"><div><span class="eyebrow">Cortelis Studio / Owner desk</span><h1 id="page-title">${name ? 'Welcome, '+html(name)+'.' : 'Your studio, in view.'}</h1><p class="description">The requests, website work and billing that keep your clients moving.</p></div><a class="button" href="#inbox">Open inbox ↗</a></header>
-    <div class="cards">${stats.map(([tab,v,title,sub]) => `<a class="card" href="#${tab}"><strong>${title}</strong><span class="value">${html(v)}</span><small>${sub}</small></a>`).join('')}</div>
-    <div class="grid-two">${section('Recent requests',open.length ? `<ul class="list">${open.slice(0,4).map(t=>row(t.subject,cname(t.clientId),pill(t.status))).join('')}</ul>` : empty('All caught up','New questions and incoming emails will appear in your inbox.'),'<a href="#inbox">See inbox</a>')}
-    ${section('Next website tasks', next.length ? `<ul class="list">${next.slice(0,4).map(t=>row(t.title,`${cname(t.clientId)} · ${t.due ? fmtDate(t.due) : 'No due date'}`,pill(t.status))).join('')}</ul>` : empty('Nothing due','Add a website task when there’s work to track.'),'<a href="#work">See work</a>')}
-    ${section('Appointment requests',upcoming.length ? `<ul class="list">${upcoming.slice(0,4).map(a=>row(a.title,`${cname(a.clientId)} · ${a.preferred || 'Flexible'}`,pill(a.status))).join('')}</ul>` : empty('No requests to review','Client appointment requests will appear here.'),'<a href="#appointments">See appointments</a>')}</div>`;
+  const activeClients = clients.filter(c => c.status === 'active').length;
+  const requestRows = (items, fallback) => items.length
+    ? `<ul class="list">${items.slice(0,5).map(t=>row(t.subject,cname(t.clientId),pill(t.status),ticketHref(t.id))).join('')}</ul>`
+    : empty(fallback,'');
+  return head('Today',`${activeClients} active client${activeClients === 1 ? "" : "s"}`,`<a class="button" href="#inbox">Open inbox</a>`) +
+    `<div class="grid-two">
+      ${section('Needs a reply',requestRows(needsReply,'No new requests.'),'<a href="#inbox">See inbox</a>')}
+      ${section('Next website tasks',next.length ? `<ul class="list">${next.slice(0,5).map(t=>row(t.title,`${cname(t.clientId)} · ${t.due ? fmtDate(t.due) : 'No due date'}`,pill(t.status),clientHref(t.clientId))).join('')}</ul>` : empty('Nothing due',''),'<a href="#work">See work</a>')}
+      ${section('Waiting on clients',requestRows(waiting,'No pending replies or reviews.'))}
+      ${section('Outstanding invoices',invoices.length ? `<ul class="list">${invoices.slice(0,5).map(d=>row(d.number,`${cname(d.clientId)} · ${d.due ? 'Due '+fmtDate(d.due) : 'No due date'}`,html(money(d.totalCents)),'#billing')).join('')}</ul>` : empty('No unpaid invoices.',''),'<a href="#billing">See billing</a>')}
+      ${section('Appointment requests',upcoming.length ? `<ul class="list">${upcoming.slice(0,5).map(a=>row(a.title,`${cname(a.clientId)} · ${a.preferred || 'Flexible'}`,pill(a.status),'#appointments')).join('')}</ul>` : empty('No appointments to confirm.',''),'<a href="#appointments">See appointments</a>')}
+    </div>`;
 }
 function inbox() {
-  const list = sortedNewest(state.data.tickets.filter(t => state.inboxFilter === 'all' || (state.inboxFilter === 'active' ? t.status !== 'closed' : t.status === state.inboxFilter)));
+  const list = sortedNewest(state.data.tickets.filter(t => state.inboxFilter === 'all' || (state.inboxFilter === 'active' ? isActiveTicket(t) : t.status === state.inboxFilter)));
   const found = list.find(t => String(t.id) === String(state.ticketId)) || list[0];
   state.ticketId = found?.id ?? null;
   const mode = String(state.data.mailMode || '').toLowerCase();
@@ -153,7 +168,7 @@ function inbox() {
   const mail = live ? '' : mode === 'sandbox'
     ? '<p class="mail-note">Sandbox email is on. You can try sending, but nothing goes to a real mailbox.</p>'
     : '<p class="mail-note">Live email is not connected. Portal tickets still work.</p>';
-  const filters = `<div class="filter-bar"><label>Filter requests<select id="inbox-filter">${[['active','Active'],['all','All requests'],['open','Open'],['waiting','Waiting'],['closed','Closed']].map(([x,v])=>option(x,v,state.inboxFilter)).join('')}</select></label></div>`;
+  const filters = `<div class="filter-bar"><label>Filter requests<select id="inbox-filter">${[['active','Active'],['all','All requests'],...ticketStatuses.map(status => [status,label(status)])].map(([x,v])=>option(x,v,state.inboxFilter)).join('')}</select></label></div>`;
   const items = list.length ? `<ul class="list">${list.map(t=>`<li><button class="row ticket-pick" data-command="selectTicket" data-id="${html(t.id)}" aria-pressed="${String(t.id) === String(state.ticketId)}"><div class="row-main"><strong>${html(t.subject)}</strong><span class="meta">${html([client(t.clientId)?.name || t.from || 'Unassigned',label(t.source)].filter(Boolean).join(' · '))}</span></div>${pill(t.status)}</button></li>`).join('')}</ul>` : empty('No requests here','Try a different filter or wait for a new message.');
   const connect = state.data.gmailConnectAvailable ? actionButton('connectGmail','Connect or check Gmail sending') : '';
   return head('Inbox','Questions from the client portal and email belong in one queue.',connect) + mail + `<div class="inbox-grid"><section class="panel" aria-label="Ticket queue">${filters}${items}</section><section id="ticket-detail" class="panel ticket-content" aria-label="Selected ticket">${ticketDetail(found)}</section></div>`;
@@ -165,7 +180,8 @@ function ticketDetail(t) {
   const linked = t.clientId && state.data.tasks.find(task=>task.sourceTicketId===t.id && task.clientId===t.clientId);
   const created = t.createdAt ? fmtDate(t.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
   return `<div class="panel-heading"><h2>${html(t.subject)}</h2>${pill(t.status)}</div><p class="meta">${html([label(t.source), t.from || client(t.clientId)?.name,created].filter(Boolean).join(' · '))}</p>
-  <div class="actions"><label>Request status<select id="ticket-status" data-id="${html(t.id)}">${options(['open','waiting','closed'],t.status)}</select></label>${emailTicket ? `<label>Organize under a client<select id="ticket-client" data-id="${html(t.id)}">${clientsOptions(t.clientId,'Unassigned')}</select></label>` : ''}</div>
+  <div class="actions"><label>Request status<select id="ticket-status" data-id="${html(t.id)}">${options(ticketStatuses,t.status)}</select></label>${emailTicket ? `<label>Organize under a client<select id="ticket-client" data-id="${html(t.id)}">${clientsOptions(t.clientId,'Unassigned')}</select></label>` : ''}</div>
+  ${t.category || t.page || t.requestedBy ? `<p class="meta">${html([requestCategories[t.category],t.page,t.requestedBy && 'Requested by '+fmtDate(t.requestedBy)].filter(Boolean).join(' · '))}</p>` : ''}
   <div class="linked-work">
     <span class="eyebrow">Private website work</span>
     ${linked ? `<div class="actions"><strong>${html(linked.title)}</strong>${pill(linked.status)} <a href="${clientHref(t.clientId)}">Open checklist</a></div>`
@@ -199,6 +215,7 @@ function templateOptions(allowNone = true) {
 }
 function clientDetail(c) {
   const tasks = state.data.tasks.filter(t=>String(t.clientId)===String(c.id));
+  const reports = state.data.careReports.filter(report=>report.clientId===c.id).sort((a,b)=>b.month.localeCompare(a.month));
   const done = tasks.filter(t=>t.status==='done').length;
   const count = tasks.length;
   const visible = tasks.filter(t=>state.checklistFilter==='all' || (state.checklistFilter==='done' ? t.status==='done' : t.status!=='done'))
@@ -214,7 +231,12 @@ function clientDetail(c) {
     </li>`).join('')}</ul>` : empty(count ? 'No tasks match this filter' : 'No checklist tasks',count ? 'Choose a different filter to see the rest of this checklist.' : 'Add a task or apply a starter checklist for this client.');
   return `<a class="back-link" href="#clients">← All clients</a>`+head(c.name,'Track this website’s tasks and manage client access without leaving this page.',actionButton('newTask','Add task',c.id,''),'Client workspace')+
     readout+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
-    <div class="filter-bar"><label>Show tasks<select id="checklist-filter">${[['all','All tasks'],['remaining','Still to do'],['done','Completed']].map(([key,name])=>option(key,name,state.checklistFilter)).join('')}</select></label></div>${rows}</section>`;
+    <div class="filter-bar"><label>Show tasks<select id="checklist-filter">${[['all','All tasks'],['remaining','Still to do'],['done','Completed']].map(([key,name])=>option(key,name,state.checklistFilter)).join('')}</select></label></div>${rows}</section>`+
+    section('Published care summaries',reports.length ? `<ul class="list">${reports.map(report=>
+      `<li class="row"><div class="row-main"><strong>${html(fmtDate(report.month+'-01',{month:'long',year:'numeric'}))}</strong>
+      ${paragraph(report.summary)}${report.nextSteps ? paragraph(report.nextSteps) : ''}</div>
+      ${actionButton('editCareReport','Edit summary',report.id)}</li>`).join('')}</ul>` :
+      empty('No reports yet','Publish a summary after reviewing the work completed.'),actionButton('newCareReport','Write summary',c.id));
 }
 function work() {
   const groups = ['todo','doing','done'];
@@ -353,7 +375,7 @@ function updateTotal() {
   target.textContent = 'Total: '+money(lines.reduce((sum,x)=>sum+(x.quantity*x.unitCents || 0),0));
 }
 const actionSuccess = {
-  saveClient:'Client saved.', saveTask:'Website task saved.', ticketStatus:'Ticket status updated.',
+  publishCareReport:'Care summary published.', saveClient:'Client saved.', saveTask:'Website task saved.', ticketStatus:'Ticket status updated.',
   assignTicket:'Client account updated.', reply:'Message posted.', emailReply:'Email request sent to the mail service.',
   cancelInvoice:'Invoice canceled. No email was sent.', replaceInvoice:'Original canceled. Review and send the replacement draft when ready.', recordRefund:'External refund recorded. No funds were moved.',
   draftInvoice:'Invoice draft saved.', publishInvoice:'Invoice published to the client portal.', sendDocument:'Document emailed.',
@@ -434,6 +456,20 @@ async function runCommand(command,id,button) {
       } catch {
         input.focus(); input.select(); setNotice('Link selected. Use your device’s Copy command.');
       }
+      break;
+    }
+    case 'newCareReport':
+    case 'editCareReport': {
+      const report = command === 'editCareReport' ? record('careReports',id) : null;
+      const account = client(report?.clientId || id);
+      if (!account) break;
+      const month = report?.month || new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',timeZone:'America/Denver'}).format(new Date());
+      showDialog('Website care summary',formMarkup('publishCareReport',
+        field('month','Reporting month',month,report ? 'required readonly' : 'required','month')+
+        `<label>Work completed<textarea name="summary" required maxlength="6000" rows="6">${html(report?.summary)}</textarea></label>
+        <label>Next steps (optional)<textarea name="nextSteps" maxlength="2500" rows="3">${html(report?.nextSteps)}</textarea></label>
+        <p class="meta">Publishing makes this summary visible in the client portal. A summary for the same month updates the existing one.</p>`,
+        'Publish summary',account.id));
       break;
     }
     case 'newTask': taskForm(null,id); break;

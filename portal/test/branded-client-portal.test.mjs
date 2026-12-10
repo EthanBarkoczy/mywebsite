@@ -133,7 +133,34 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
     const firstData=await c("/api/data",null,first.cookie);
     assert.equal(firstData.data.documents[0].stripeInvoiceUrl,payUrl);
     assert.deepEqual((await c("/api/data",null,second.cookie)).data.documents,[]);
-    assert.equal((await c("/api/action",{action:"newTicket",subject:"Update",body:"Change hours"},first.cookie)).status,200);
+    const ticket = await c("/api/action",{
+      action:"newTicket", category:"content", page:"https://example.test/hours", requestedBy:"2026-12-20",
+      subject:"Update", body:"Change hours"
+    },first.cookie);
+    assert.equal(ticket.status,200);
+    assert.equal(ticket.data.ticket.category,"content");
+    assert.equal(ticket.data.ticket.page,"https://example.test/hours");
+    assert.equal(ticket.data.ticket.requestedBy,"2026-12-20");
+    assert.equal((await c("/api/action",{
+      action:"newTicket", subject:"Invalid link", body:"Change hours", page:"javascript://example.test"
+    },first.cookie)).status,400);
+    const ticketId = ticket.data.ticket.id;
+    assert.equal((await action("ticketStatus",{id:ticketId,status:"review"})).status,200);
+    assert.equal((await c("/api/action",{action:"reply",id:ticketId,body:"Looks good."},first.cookie)).status,200);
+    assert.equal((await c("/api/data",null,first.cookie)).data.tickets[0].status,"review");
+    assert.equal((await action("ticketStatus",{id:ticketId,status:"published"})).status,200);
+    assert.equal((await c("/api/action",{action:"reply",id:ticketId,body:"A new change."},first.cookie)).status,409);
+
+    const report = {id:first.id,month:"2024-01",summary:"Updated website hours.",nextSteps:"Send spring hours."};
+    const published = await action("publishCareReport",report);
+    assert.equal(published.status,200);
+    const revised = await action("publishCareReport",{...report,summary:"Updated website hours and tested contact form."});
+    assert.equal(revised.data.report.id,published.data.report.id);
+    assert.equal((await c("/api/data",null,first.cookie)).data.careReports.length,1);
+    assert.deepEqual((await c("/api/data",null,second.cookie)).data.careReports,[]);
+    assert.equal((await c("/api/action",{...report,action:"publishCareReport"},first.cookie)).status,403);
+    const modifyReport = await limited.query("UPDATE public.records SET data=data WHERE id=$1",[published.data.report.id]);
+    assert.equal(modifyReport.rowCount,0);
   } finally {
     for (const s of [owner,customer]) if(s) await new Promise(resolve=>s.close(resolve));
     await db.close();

@@ -170,6 +170,12 @@ either site's source. Use the database provider's server-only project
 connection and review database scope and backups before storing real
 customer data.
 
+### Website care summaries
+
+In the owner workspace, open **Clients**, select a client, and choose **Write summary**. Enter the reporting month, completed work, and optional next steps. Publishing makes the summary visible under **Website care** for that client. Publishing again for the same month updates that record. The summary is shared in the portal and can be reviewed there by the client.
+
+For an existing split deployment, reapply `db-admin/limited-client-role.sql` as the schema owner so the limited client role can read published reports. The client role cannot write care summaries.
+
 #### Limit the customer database connection before deploying
 
 The database owner must first install the existing schema and then apply
