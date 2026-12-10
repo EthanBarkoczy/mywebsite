@@ -61,3 +61,37 @@ test('Billing shows only actions appropriate to each invoice status',async()=>{
   assert.equal((markup.match(/data-command="replaceInvoice"/g)||[]).length,1);
   assert.equal((markup.match(/data-command="cancelInvoice"/g)||[]).length,2);
 });
+
+test('Today guides the owner to the approved request and keeps waiting work out of the action queue',async()=>{
+  const nodes=new Map(), noop=()=>{};
+  const ownerData={
+    clients:[{id:'client',name:'Juniper'}],
+    tickets:[
+      {id:'approved',clientId:'client',subject:'Homepage',status:'review',review:{id:'v2'}},
+      {id:'waiting',clientId:'client',subject:'About page',status:'waiting'},
+    ],
+    messages:[{ticketId:'approved',reviewId:'v2',reviewDecision:'approved'}],
+  };
+  const location={hash:'#overview',replace(path){assert.fail(path);}};
+  const sandbox={
+    document:{addEventListener:noop,querySelectorAll:()=>[],querySelector(sel){
+      if (!nodes.has(sel)) nodes.set(sel,{addEventListener:noop,setAttribute:noop});
+      return nodes.get(sel);
+    }},window:{addEventListener:noop},location,
+    async fetch(path) {
+      return {ok:true,status:200,async json(){return path==='/api/me'
+        ? {user:{role:'owner',name:'Fixture'}}
+        : ownerData;}};
+    }
+  };
+  await runInNewContext(app,sandbox);
+  const today=nodes.get('#view').innerHTML;
+  assert.match(today,/1 item needs your attention/);
+  assert.match(today,/href="#inbox\/approved">Publish the approved change/);
+  assert.match(today,/<summary>Waiting on clients · 1<\/summary>/);
+  location.hash='#inbox/approved';
+  runInNewContext('render()',sandbox);
+  const request=nodes.get('#view').innerHTML;
+  assert.match(request,/class="request-guide"[\s\S]*?data-command="publishChange"/);
+  assert.match(request,/<details class="request-tools"><summary>Request details and actions<\/summary>/);
+});
