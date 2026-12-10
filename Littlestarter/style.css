@@ -131,6 +131,22 @@ footer {
     color: var(--sand);
 }
 
+/* Client login is separate from the public pages, not a current-page state. */
+.site-nav .client-login-link {
+    border: 1px solid var(--sand);
+    color: var(--sand);
+    font-weight: 700;
+}
+
+.site-nav .client-login-link:hover {
+    background: var(--sand);
+    color: var(--ink);
+}
+
+.site-nav .client-login-link:focus-visible {
+    outline-color: var(--sand);
+}
+
 .menu-toggle {
     gap: 8px;
     background: transparent;
