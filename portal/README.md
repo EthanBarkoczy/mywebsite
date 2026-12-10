@@ -169,3 +169,28 @@ owner database password to a customer device or put provider secrets in
 either site's source. Use the database provider's server-only project
 connection and review database scope and backups before storing real
 customer data.
+
+#### Limit the customer database connection before deploying
+
+The database owner must first install the existing schema and then apply
+`db-admin/limited-client-role.sql` using an administrative connection. It is
+transactional and creates a **NOLOGIN** role with no admin memberships.
+Provision that role's credential through a secret-safe PostgreSQL
+administrative session (for example, `psql`'s `\\password`), then enable
+`LOGIN` for it. Do not create a privileged Neon console role and reuse it.
+Never put a database password in the SQL file, command history or chat.
+
+Store only the resulting restricted role's connection string as the
+Production-only sensitive `DATABASE_URL` in **cortelis-client**. Do not copy
+the owner's connection string, and do not connect the owner's storage
+integration to this project. The client deployment refuses to start as an
+administrator or without the table policies. The owner app keeps using the
+existing database owner role, which remains able to read or modify its tables.
+
+The restricted role cannot read staff accounts, staff sessions, internal
+messages, email intake, or drafts, and cannot edit invoices. The client
+server provides the per-client checks on top of those database limits. The
+integration test applies the real policy SQL to disposable Postgres and
+checks both database and HTTP access. It does not touch hosted records.
+Before opening the branded address, verify which deployment is active, HTTPS,
+owner route denial, and the portal flow with test accounts.

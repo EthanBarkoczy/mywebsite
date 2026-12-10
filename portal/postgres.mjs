@@ -56,6 +56,23 @@ export async function migratePortal(pool) {
   });
 }
 
+// Refuse to start a public client deployment with the owner connection,
+// an admin role, or an incomplete policy install.
+export async function verifyClientRole(pool) {
+  const result = await pool.query(`SELECT current_user = 'cortelis_client_runtime'
+    AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+    AND NOT EXISTS (SELECT FROM pg_auth_members m WHERE m.member=r.oid)
+    AND NOT has_table_privilege(current_user,'public.counters','SELECT, INSERT, UPDATE, DELETE')
+    AND row_security_active('public.users') AND row_security_active('public.records')
+    AND row_security_active('public.sessions') AND row_security_active('public.invites')
+    AND row_security_active('public.limits')
+    AND (SELECT count(*) FROM pg_policies WHERE schemaname='public'
+      AND policyname IN ('cortelis_client_users','cortelis_client_read','cortelis_client_insert','cortelis_client_ticket_update',
+        'cortelis_client_sessions','cortelis_client_invites','cortelis_client_limits'))=7
+    AS scoped FROM pg_roles r WHERE r.rolname=current_user`);
+  if (result.rows[0]?.scoped !== true) throw new Error("Client deployment requires the restricted Postgres role.");
+}
+
 export function postgresStorage(pool) {
   const query = (sql, values = []) => {
     const scope = connection.getStore();
@@ -97,7 +114,7 @@ export function postgresStorage(pool) {
   }
   async function limited(key,max,duration) {
     const now = Date.now();
-    if (key === "global-login") await query("DELETE FROM limits WHERE expires<=$1",[now]);
+    if (key === "global-login" || key === "client-global-login") await query("DELETE FROM limits WHERE expires<=$1",[now]);
     const result = await first(`INSERT INTO limits AS l VALUES ($1,1,$2)
       ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN l.expires<=$3 THEN 1 ELSE l.hits+1 END,
       expires=CASE WHEN l.expires<=$3 THEN excluded.expires ELSE l.expires END RETURNING hits`,[key,now+duration,now]);

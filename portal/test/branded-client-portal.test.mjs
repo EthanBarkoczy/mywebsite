@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {makePortal} from "../server.mjs";
 import {disposablePostgres} from "../test-support/postgres.mjs";
@@ -21,6 +22,26 @@ const start=async(server)=>{
       data:response.headers.get("content-type")?.includes("json") ? await response.json() : await response.text()};
   };
 };
+function restrictedPool(pool) {
+  const acquire = async () => {
+    const c=await pool.connect();
+    try { await c.query("SET ROLE cortelis_client_runtime"); }
+    catch(e) { c.release(); throw e; }
+    return c;
+  };
+  return {
+    async query(sql,args) {
+      const c=await acquire();
+      try { return await c.query(sql,args); }
+      finally { try { await c.query("RESET ROLE"); } finally { c.release(); } }
+    },
+    async connect() {
+      const c=await acquire();
+      return {query:c.query,release(){void c.query("RESET ROLE").finally(()=>c.release());}};
+    },
+  };
+}
+
 test("branded client surface: invitation, own invoice, and invoice Gmail link; no owner access on client host",async () => {
   const db=disposablePostgres();
   let owner,customer;
@@ -54,9 +75,15 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
     assert.equal(ownerSession.status,200);
     const cookie=ownerSession.cookie;
     const action=(action,data)=>o("/api/action",{action,...data},cookie);
-    customer=await makePortal({PORTAL_ORIGIN:origin,PORTAL_SURFACE:"client"},()=>{
+    const roleSql=readFileSync(new URL("../db-admin/limited-client-role.sql",import.meta.url),"utf8");
+    await db.exec(roleSql);
+    const limited=restrictedPool(db.pool);
+    assert.deepEqual((await limited.query("SELECT id FROM public.users WHERE role='owner'")).rows,[]);
+    await assert.rejects(limited.query("SELECT * FROM public.counters"),/permission denied/);
+    await assert.rejects(makePortal({PORTAL_ORIGIN:origin,PORTAL_SURFACE:"client",PORTAL_REQUIRE_CLIENT_DB_ROLE:"1"},fetch,{pool:db.pool}),/requires the restricted Postgres role/);
+    customer=await makePortal({PORTAL_ORIGIN:origin,PORTAL_SURFACE:"client",PORTAL_REQUIRE_CLIENT_DB_ROLE:"1"},()=>{
       assert.fail("Client host must not call mail or payment providers");
-    },{pool:db.pool});
+    },{pool:limited});
     const c=await start(customer);
     assert.equal((await c("/")).location,"/login");
     assert.match((await c("/login")).data,/cortelis-mark\.webp/);
@@ -90,6 +117,7 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
     const draft=await action("draftInvoice",{clientId:first.id,lines:[{description:"Site care",quantity:1,unitCents:2500}]});
     const invoice=draft.data.document.id;
     assert.equal((await c("/document/"+invoice,null,first.cookie)).status,404);
+    assert.deepEqual((await limited.query("SELECT data FROM public.records WHERE id=$1",[invoice])).rows,[]);
     assert.equal((await action("sendDocument",{id:invoice})).status,200);
     assert.equal(messages.length,1);
     // Gmail encodes the text body in a second Base64 layer.
@@ -100,6 +128,8 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
     assert.equal((await c("/document/"+invoice)).location,"/login?next="+encodeURIComponent("/document/"+invoice));
     assert.match((await c("/document/"+invoice,null,first.cookie)).data,/Pay securely on Stripe/);
     assert.equal((await c("/document/"+invoice,null,second.cookie)).status,404);
+    const edit=await limited.query("UPDATE public.records SET data=data WHERE id=$1",[invoice]);
+    assert.equal(edit.rowCount,0,"client database role cannot modify a published invoice");
     const firstData=await c("/api/data",null,first.cookie);
     assert.equal(firstData.data.documents[0].stripeInvoiceUrl,payUrl);
     assert.deepEqual((await c("/api/data",null,second.cookie)).data.documents,[]);

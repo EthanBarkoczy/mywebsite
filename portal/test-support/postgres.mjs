@@ -22,5 +22,5 @@ export function disposablePostgres() {
       return {query:run,release};
     }
   };
-  return {pool, close:async()=>{await tail;await engine.close();}};
+  return {pool, exec:async sql=>{await tail;return engine.exec(sql);}, close:async()=>{await tail;await engine.close();}};
 }

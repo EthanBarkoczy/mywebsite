@@ -228,8 +228,9 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)]]);
     const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,...doc })=>doc);
     const tickets = (await list("tickets",user.clientId));
+    const {id,name,email,website,plan,status} = await get("clients",user.clientId) || {};
     return {
-      clients: [(await get("clients",user.clientId))],
+      clients: [{id,name,email,website,plan,status}],
       // Intake emails remain private, even if assigned for owner organization.
       tickets: tickets.filter(t=>t.source==="portal"),
       messages: (await list("messages",user.clientId)).filter(m=>!m.internal && tickets.some(t=>t.id===m.ticketId && t.source==="portal")),
@@ -678,7 +679,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         return json(res,200,session);
       }
       if (path === "/api/auth/activate") {
-        if ((await limited("global-activate",60,60_000))) fail(429,"Too many attempts. Try again shortly.");
+        if ((await limited(loginScope+"global-activate",60,60_000))) fail(429,"Too many attempts. Try again shortly.");
         const code = str(body.token,100,"Invite");
         const current = async () => (await db.get("SELECT clientId FROM invites WHERE token=? AND expires>?",hash(code),Date.now()));
         if (!(await current())) fail(410,"That invite is expired or already used. Ask the studio for a new one.");
@@ -719,7 +720,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       if (path === "/api/action") {
         if (!user) fail(401,"Sign in first.");
         if (clientOnly && !clientActions.has(body.action)) fail(403,"This action is not available in the client portal.");
-        if ((await limited("actions:"+user.id,100,60_000))) fail(429,"Too many actions. Try again in a minute.");
+        if ((await limited(loginScope+"actions:"+user.id,100,60_000))) fail(429,"Too many actions. Try again in a minute.");
         const routesWithMail = ["sendDocument","emailReply"];
         const perform = async () => {
           const currentUser = await getUser(req);

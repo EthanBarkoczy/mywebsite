@@ -2,7 +2,7 @@
 // SQLite remains available for the self-contained local demo.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { storage as sqliteStorage } from "./db.mjs";
-import { portalPool, postgresStorage, migratePortal } from "./postgres.mjs";
+import { portalPool, postgresStorage, migratePortal, verifyClientRole } from "./postgres.mjs";
 
 function asynchronousSQLite(file) {
   const {db, ...store} = sqliteStorage(file);
@@ -41,7 +41,11 @@ function asPostgresSql(sql) {
 export async function openPortalStorage(env, injectedPool) {
   if (!env.DATABASE_URL && !injectedPool) return asynchronousSQLite(env.PORTAL_DB_PATH || "data/portal.sqlite");
   const pool = injectedPool || portalPool(env.DATABASE_URL);
-  try { await migratePortal(pool); }
+  try {
+    if (env.PORTAL_SURFACE === "client" && (env.NODE_ENV === "production" || env.PORTAL_REQUIRE_CLIENT_DB_ROLE === "1"))
+      await verifyClientRole(pool);
+    else await migratePortal(pool);
+  }
   catch (error) { if (!injectedPool) await pool.end(); throw error; }
   const store = postgresStorage(pool);
   return {
