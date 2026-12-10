@@ -17,7 +17,7 @@ const pretty = {
 };
 const state = {
   tab:'overview', ticketId:null, inboxFilter:'active', clientFilter:'', documentsFilter:'', checklistFilter:'all', workClient:'',
-  user:null, data:{clients:[], tickets:[], messages:[], tasks:[], appointments:[], documents:[], mailMode:'',gmailConnectAvailable:false},
+  user:null, data:{clients:[], tickets:[], messages:[], tasks:[], appointments:[], documents:[], mailMode:'',gmailConnectAvailable:false,stripeInvoicing:false,stripeVerificationAvailable:false},
 };
 let noticeTimer;
 const html = (value = '') => String(value ?? '').replace(/[&<>"']/g, a => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[a]);
@@ -94,7 +94,12 @@ function linkedTicketLink(task) {
 }
 async function load() {
   const response = await api('/api/data');
-  for (const key of Object.keys(state.data)) state.data[key] = key === 'mailMode' || key === 'gmailConnectAvailable' ? response[key] : getArray(response[key]);
+  // The records are lists, but provider availability switches are booleans.
+  for (const key of ['clients','tickets','messages','tasks','appointments','documents'])
+    state.data[key] = getArray(response[key]);
+  state.data.mailMode = typeof response.mailMode === 'string' ? response.mailMode : '';
+  for (const key of ['gmailConnectAvailable','stripeInvoicing','stripeVerificationAvailable'])
+    state.data[key] = response[key] === true;
 }
 function currentTab() {
   state.tab = currentHash();
