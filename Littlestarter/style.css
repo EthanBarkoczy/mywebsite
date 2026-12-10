@@ -1,10 +1,10 @@
 /*
- * CORTELIS STUDIO / SHARED STYLES
+ * FLOURISH WEB STUDIO / SHARED STYLES
  * 1. Theme and page foundation     4. Content and footer
  * 2. Site navbar and states        5. Mobile layout
  * 3. Hero and buttons              6. Landscape photo and gradients
  *
- * Loaded by the four Cortelis pages. examples.css adds the cards on Home and
+ * Loaded by the four Flourish Web Studio pages. examples.css adds the cards on Home and
  * Examples. The standalone concept sites have their own stylesheets.
  */
 :root {
@@ -85,15 +85,14 @@ footer {
 .site-brand {
     display: flex;
     align-items: center;
-    gap: 10px;
     min-height: var(--nav-hit-area);
-    color: var(--paper);
-    font-family: Georgia, serif;
-    font-size: 1.125rem;
     text-decoration: none;
 }
 
 .site-brand img {
+    display: block;
+    width: clamp(128px, 25vw, 168px);
+    height: auto;
     border-radius: 6px;
 }
 
