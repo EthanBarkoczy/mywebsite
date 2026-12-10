@@ -90,6 +90,7 @@ async function jsonBody(req) {
 }
 // Explicit asset paths let the Vercel build include these files in its bundle.
 const assets = new Map([
+  ["cortelis-mark.webp", readFileSync(new URL("./public/cortelis-mark.webp",import.meta.url))],
   ["owner.html", readFileSync(new URL("./public/owner.html",import.meta.url))],
   ["owner.js", readFileSync(new URL("./public/owner.js",import.meta.url))],
   ["owner.css", readFileSync(new URL("./public/owner.css",import.meta.url))],
@@ -102,13 +103,26 @@ const assets = new Map([
   ["print.js", readFileSync(new URL("./public/print.js",import.meta.url))],
   ["print.css", readFileSync(new URL("./public/print.css",import.meta.url))],
 ]);
-const assetTypes = { ".html":"text/html; charset=utf-8", ".js":"text/javascript; charset=utf-8", ".css":"text/css; charset=utf-8" };
+const assetTypes = { ".html":"text/html; charset=utf-8", ".js":"text/javascript; charset=utf-8", ".webp":"image/webp", ".css":"text/css; charset=utf-8" };
 const asset = name => assets.get(name);
 
 export async function makePortalHandler(env = process.env, fetcher = fetch, {pool,connect} = {}) {
   const production = env.NODE_ENV === "production";
   const port = Number(env.PORT || 4317);
   const origin = new URL(env.PORTAL_ORIGIN || `http://localhost:${port}`).origin;
+  const clientOnly = env.PORTAL_SURFACE === "client";
+  if (env.PORTAL_SURFACE && !["workspace","client"].includes(env.PORTAL_SURFACE))
+    throw new Error("Unrecognized portal surface.");
+  const clientOrigin = env.PORTAL_CLIENT_ORIGIN ? new URL(env.PORTAL_CLIENT_ORIGIN).origin : origin;
+  const workspaceOnly = !clientOnly && clientOrigin !== origin;
+  if (production && env.PORTAL_CLIENT_ORIGIN && !clientOrigin.startsWith("https://"))
+    throw new Error("The customer origin must use HTTPS.");
+  if (clientOnly && (env.PORTAL_DEMO === "1" || env.OWNER_PASSWORD ||
+      env.STRIPE_INVOICE_KEY || env.STRIPE_INVOICE_WEBHOOK_SECRET || env.GMAIL_CONNECTOR ||
+      env.GMAIL_REFRESH_TOKEN || env.RESEND_API_KEY || env.RESEND_WEBHOOK_SECRET))
+    throw new Error("Client deployments cannot use owner bootstrap, payment, or mail credentials.");
+  const allowedClientAssets = new Set(["cortelis-mark.webp","login.js","login.css","client.js","client.css","print.js","print.css"]);
+  const clientActions = new Set(["newTicket","reply","requestAppointment"]);
   if (env.VERCEL === "1" && (!env.DATABASE_URL || env.PORTAL_DEMO === "1"))
     throw new Error("Vercel requires DATABASE_URL and demo mode off.");
   if (production && (!env.PORTAL_ORIGIN || !origin.startsWith("https://") || (!env.DATABASE_URL && !pool &&
@@ -116,8 +130,8 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     throw new Error("Production requires PORTAL_ORIGIN with HTTPS, persistent storage, and demo mode off.");
   const store = await openPortalStorage(env,pool);
   const { db, get, list, put, transaction, next, limited } = store;
-  const mailer = buildMailer(env,fetcher,connect);
-  const stripeConfig = buildStripe(env,fetcher);
+  const mailer = buildMailer(clientOnly ? {MAIL_TRANSPORT:"disabled"} : env,fetcher,connect);
+  const stripeConfig = clientOnly ? null : buildStripe(env,fetcher);
   const stripe = stripeConfig?.mode === "live" ? stripeConfig : null;
   const issuer = { name:env.BUSINESS_NAME || "Cortelis Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
@@ -144,7 +158,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?) ON CONFLICT DO NOTHING",randomUUID(),email(env.OWNER_EMAIL),
         env.OWNER_NAME || "Studio owner",await hashedPassword(password(env.OWNER_PASSWORD))));
     }
-    if (production && !(await db.get("SELECT id FROM users WHERE role='owner'"))) throw new Error("Set bootstrap owner credentials for the first start.");
+    if (production && !clientOnly && !(await db.get("SELECT id FROM users WHERE role='owner'"))) throw new Error("Set bootstrap owner credentials for the first start.");
 
     if (env.PORTAL_DEMO === "1") await seedDemo();
   } catch (error) {
@@ -171,25 +185,33 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       (await put("documents",{...invoice,id:randomUUID(),kind:"receipt",number:`REC-${String((await next("receipt"))).padStart(5,"0")}`,invoiceId:invoice.id,invoiceNumber:n,method:"Bank transfer",status:"sent"}));
     }));
   }
+  const cookieName = clientOnly ? "cortelis_client_session" : "cortelis_session";
+  // An owner session uses the old namespace. Customer-facing deployments
+  // never accept an owner session, even if sent a copied cookie.
+  const sessionDigest = value => hash(clientOnly ? "client:" + value : value);
+  const loginScope = clientOnly ? "client-" : "";
+  const roleAllowed = user => !!user && (!clientOnly || user.role === "client") &&
+    (!workspaceOnly || user.role === "owner");
   function sessionCookie(res, value, age) {
-    res.setHeader("Set-Cookie",`cortelis_session=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`);
+    res.setHeader("Set-Cookie",`${cookieName}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`);
   }
   function sessionToken(req) {
-    return (req.headers.cookie || "").match(/(?:^|;\s*)cortelis_session=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1];
+    return (req.headers.cookie || "").match(new RegExp("(?:^|;\\s*)" + cookieName + "=([A-Za-z0-9_-]{43})(?:;|$)"))?.[1];
   }
   async function getUser(req) {
     const value = sessionToken(req);
     if (!value) return null;
-    const user = (await db.get("SELECT u.* FROM sessions s JOIN users u ON u.id=s.userId WHERE s.token=? AND s.expires>?",hash(value), Date.now()));
-    if (user?.role === "client" && (await get("clients",user.clientId))?.status !== "active") return null;
+    const user = (await db.get("SELECT u.* FROM sessions s JOIN users u ON u.id=s.userId WHERE s.token=? AND s.expires>?",sessionDigest(value), Date.now()));
+    if (!roleAllowed(user)) return null;
+    if (user.role === "client" && (await get("clients",user.clientId))?.status !== "active") return null;
     return user;
   }
   async function startSession(req,res,user) {
     const previous = sessionToken(req);
-    if (previous) (await db.run("DELETE FROM sessions WHERE token=?",hash(previous)));
+    if (previous) (await db.run("DELETE FROM sessions WHERE token=?",sessionDigest(previous)));
     (await db.run("DELETE FROM sessions WHERE expires<?",Date.now()));
     const value = token();
-    (await db.run("INSERT INTO sessions VALUES (?,?,?)",hash(value),user.id,Date.now()+7*DAY));
+    (await db.run("INSERT INTO sessions VALUES (?,?,?)",sessionDigest(value),user.id,Date.now()+7*DAY));
     sessionCookie(res,value,7*DAY/1000);
     return { user:exposed(user) };
   }
@@ -220,7 +242,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     if (c.status !== "active") fail(409,"Activate the client before creating an invite.");
     const code = token();
     (await db.run("INSERT INTO invites VALUES (?,?,?) ON CONFLICT(clientId) DO UPDATE SET token=excluded.token,expires=excluded.expires",hash(code),c.id,Date.now()+3*DAY));
-    return origin + "/activate#token=" + code;
+    return clientOrigin + "/activate#token=" + code;
   }
   async function addChecklist(clientId, template) {
     if (template === undefined || template === "") return 0;
@@ -500,7 +522,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           }
           if (!ready) fail(409,"The send was already resolved. No email was sent from this attempt.");
         }
-        try { result = await mailer.send(ready,client,origin,issuer.instructions); }
+        try { result = await mailer.send(ready,client,clientOrigin,issuer.instructions); }
         catch (err) {
           await transaction(async () => {
             const latest = await requireRecord("documents",doc.id);
@@ -551,6 +573,16 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     headers(res);
     try {
       const path = new URL(req.url,origin).pathname;
+      // Public client mode is allowlisted before any authentication or
+      // handler dispatch. Owner assets, setup and provider endpoints stay private.
+      if (clientOnly) {
+        const getAllowed = ["/","/health","/login","/activate","/client","/api/me","/api/data"].includes(path)
+          || allowedClientAssets.has(path.slice(1)) || /^\/document\/[\w-]+$/.test(path);
+        const postAllowed = ["/api/auth/login","/api/auth/activate","/api/auth/logout","/api/action"].includes(path);
+        if ((req.method === "GET" && !getAllowed) || (req.method === "POST" && !postAllowed)) fail(404,"Not found.");
+      }
+      if (workspaceOnly && (path === "/activate" || path === "/api/auth/activate"))
+        fail(404,"Use the branded client portal for client invitations.");
       const user = (await getUser(req));
       if (req.method === "GET") {
         if (path === "/health") return json(res,200,{ok:true});
@@ -631,16 +663,16 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       const body = await jsonBody(req);
       if (path === "/api/auth/login") {
         const address = email(body.email);
-        if ((await limited("global-login",120,60_000)) || (await limited("login:"+hash(address),12,15*60_000))) fail(429,"Too many attempts. Try again shortly.");
+        if ((await limited(loginScope+"global-login",120,60_000)) || (await limited(loginScope+"login:"+hash(address),12,15*60_000))) fail(429,"Too many attempts. Try again shortly.");
         const candidate = (await db.get("SELECT * FROM users WHERE email=?",address));
         const pw = typeof body.password === "string" && body.password.length <= 128 ? body.password : "";
-        if (!await correctPassword(pw,candidate?.password)) fail(401,"Email or password is incorrect, or access is paused.");
+        if (!await correctPassword(pw,roleAllowed(candidate) ? candidate.password : null)) fail(401,"Email or password is incorrect, or access is paused.");
         const session = await transaction(async () => {
           const current = await db.get("SELECT * FROM users WHERE id=?",candidate.id);
-          if (current?.password !== candidate.password ||
+          if (!roleAllowed(current) || current.password !== candidate.password ||
               (current.role === "client" && (await get("clients",current.clientId))?.status !== "active"))
             fail(401,"Email or password is incorrect, or access is paused.");
-          await db.run("DELETE FROM limits WHERE key=?","login:"+hash(address));
+          await db.run("DELETE FROM limits WHERE key=?",loginScope+"login:"+hash(address));
           return startSession(req,res,current);
         });
         return json(res,200,session);
@@ -670,7 +702,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       }
       if (path === "/api/auth/logout") {
         const value = sessionToken(req);
-        if (value) (await db.run("DELETE FROM sessions WHERE token=?",hash(value)));
+        if (value) (await db.run("DELETE FROM sessions WHERE token=?",sessionDigest(value)));
         sessionCookie(res,"",0);
         return json(res,200,{ok:true});
       }
@@ -686,6 +718,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       }
       if (path === "/api/action") {
         if (!user) fail(401,"Sign in first.");
+        if (clientOnly && !clientActions.has(body.action)) fail(403,"This action is not available in the client portal.");
         if ((await limited("actions:"+user.id,100,60_000))) fail(429,"Too many actions. Try again in a minute.");
         const routesWithMail = ["sendDocument","emailReply"];
         const perform = async () => {

@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {makePortal} from "../server.mjs";
+import {disposablePostgres} from "../test-support/postgres.mjs";
+
+const origin="https://portal.cortelisstudio.com";
+const ownerOrigin="https://owner.example.test";
+const password="fixture passphrase only";
+const ownerEmail="studio@owner.fixture.local";
+const payUrl="https://invoice.stripe.com/i/fixture";
+const auth = (email) => ({email,password});
+const start=async(server)=>{
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  return async (path,body,cookie) => {
+    const response=await fetch("http://127.0.0.1:"+server.address().port+path,{
+      method:body ? "POST" : "GET", redirect:"manual",
+      headers:{"Content-Type":"application/json",...cookie&&{Cookie:cookie}},
+      ...body&&{body:JSON.stringify(body)},
+    });
+    return {status:response.status,location:response.headers.get("location"),cookie:response.headers.get("set-cookie")?.split(";")[0],
+      data:response.headers.get("content-type")?.includes("json") ? await response.json() : await response.text()};
+  };
+};
+test("branded client surface: invitation, own invoice, and invoice Gmail link; no owner access on client host",async () => {
+  const db=disposablePostgres();
+  let owner,customer;
+  const messages=[];
+  const fakeProvider=async (url,opt)=>{
+    const u=new URL(url);
+    if (u.hostname==="gmail.googleapis.com") {
+      messages.push(Buffer.from(JSON.parse(opt.body).raw,"base64url").toString("utf8"));
+      return Response.json({id:"gmail_fixture"});
+    }
+    assert.equal(u.hostname,"api.stripe.com");
+    const response={
+      "/v1/account":{id:"acct_fixture",charges_enabled:true,payouts_enabled:true},
+      "/v1/customers":{id:"cus_fixture"}, "/v1/invoices":{id:"in_fixture"},
+      "/v1/invoiceitems":{id:"ii_fixture"}, "/v1/invoices/in_fixture/finalize":{
+        id:"in_fixture",customer:"cus_fixture",status:"open",livemode:true,currency:"usd",total:2500,hosted_invoice_url:payUrl,
+      },
+    }[u.pathname];
+    assert.ok(response);
+    return Response.json(response);
+  };
+  try {
+    owner=await makePortal({
+      PORTAL_ORIGIN:ownerOrigin,PORTAL_CLIENT_ORIGIN:origin,OWNER_EMAIL:ownerEmail,OWNER_PASSWORD:password,
+      GMAIL_FROM:ownerEmail,GMAIL_CONNECTOR:"google/fake",MAIL_TRANSPORT:"gmail-connect",
+      STRIPE_INVOICING:"live",STRIPE_INVOICE_ACCOUNT:"acct_fixture",STRIPE_INVOICE_KEY:"rk_"+"live_fixture",
+      STRIPE_INVOICE_WEBHOOK_SECRET:"whsec_fixture",
+    },fakeProvider,{pool:db.pool,connect:{getTokenResponse:async()=>({token:"fixture"})}});
+    const o=await start(owner);
+    const ownerSession=await o("/api/auth/login",auth(ownerEmail));
+    assert.equal(ownerSession.status,200);
+    const cookie=ownerSession.cookie;
+    const action=(action,data)=>o("/api/action",{action,...data},cookie);
+    customer=await makePortal({PORTAL_ORIGIN:origin,PORTAL_SURFACE:"client"},()=>{
+      assert.fail("Client host must not call mail or payment providers");
+    },{pool:db.pool});
+    const c=await start(customer);
+    assert.equal((await c("/")).location,"/login");
+    assert.match((await c("/login")).data,/cortelis-mark\.webp/);
+    assert.equal((await c("/cortelis-mark.webp")).status,200);
+    assert.equal((await c("/owner",null,cookie)).status,404);
+    assert.equal((await c("/owner.js")).status,404);
+    assert.equal((await c("/api/data",null,cookie)).status,401);
+    assert.equal((await c("/api/auth/login",auth(ownerEmail))).status,401);
+    assert.equal((await c("/api/email/gmail-connect",{})).status,404);
+    assert.equal((await c("/api/webhook/stripe",{})).status,404);
+
+    async function addClient(email) {
+      const result=await action("saveClient",{name:"Sample",email,status:"active",createInvite:true});
+      assert.equal(result.status,200);
+      const link=new URL(result.data.url);
+      assert.equal(link.origin,origin);
+      const code=new URLSearchParams(link.hash.slice(1)).get("token");
+      assert.equal((await o("/api/auth/activate",{token:code,password})).status,404);
+      const activation=await c("/api/auth/activate",{token:code,password});
+      assert.equal(activation.status,200);
+      assert.match(activation.cookie,/^cortelis_client_session=/);
+      return {id:result.data.client.id,cookie:activation.cookie};
+    }
+    const first=await addClient("one@example.test");
+    const second=await addClient("two@example.test");
+    assert.equal((await o("/api/auth/login",auth("one@example.test"))).status,401);
+    assert.equal((await c("/api/auth/login",auth("one@example.test"))).status,200);
+    assert.equal((await c("/client",null,first.cookie)).status,200);
+    assert.equal((await c("/api/action",{action:"checkStripe"},first.cookie)).status,403);
+
+    const draft=await action("draftInvoice",{clientId:first.id,lines:[{description:"Site care",quantity:1,unitCents:2500}]});
+    const invoice=draft.data.document.id;
+    assert.equal((await c("/document/"+invoice,null,first.cookie)).status,404);
+    assert.equal((await action("sendDocument",{id:invoice})).status,200);
+    assert.equal(messages.length,1);
+    // Gmail encodes the text body in a second Base64 layer.
+    const body=Buffer.from(messages[0].split("\r\n\r\n").at(-1),"base64").toString("utf8");
+    assert.ok(body.includes(origin+"/document/"+invoice));
+    assert.ok(body.includes(payUrl));
+    assert.ok(!body.includes(ownerOrigin));
+    assert.equal((await c("/document/"+invoice)).location,"/login?next="+encodeURIComponent("/document/"+invoice));
+    assert.match((await c("/document/"+invoice,null,first.cookie)).data,/Pay securely on Stripe/);
+    assert.equal((await c("/document/"+invoice,null,second.cookie)).status,404);
+    const firstData=await c("/api/data",null,first.cookie);
+    assert.equal(firstData.data.documents[0].stripeInvoiceUrl,payUrl);
+    assert.deepEqual((await c("/api/data",null,second.cookie)).data.documents,[]);
+    assert.equal((await c("/api/action",{action:"newTicket",subject:"Update",body:"Change hours"},first.cookie)).status,200);
+  } finally {
+    for (const s of [owner,customer]) if(s) await new Promise(resolve=>s.close(resolve));
+    await db.close();
+  }
+});

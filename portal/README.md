@@ -142,3 +142,30 @@ receipt draft. Stripe-linked invoices paid by check or another method should
 be marked paid in Stripe to close the payment link. Existing manual invoices
 still support **Record payment** in the portal. This integration does not
 automatically handle refunds, disputes or recurring invoices.
+
+### Branded client entrance
+
+Use two Vercel projects. Keep Deployment Protection on for the real owner
+workspace. Deploy a separate client project from the same `portal/` source
+with `PORTAL_SURFACE=client` and `PORTAL_ORIGIN` set to the verified HTTPS
+client hostname. It uses the portal database but must not receive owner
+bootstrap, Stripe, or mail secrets. Deploy only the environment that needs
+customer access; keep previews protected and away from the live database.
+
+Client mode exposes the Cortelis login, invitation acceptance and client
+features, but not owner sign-in, staff assets, provider configuration or
+webhook endpoints. Its cookie and stored session tokens cannot be used to
+sign into the owner workspace. Creation and delivery of Stripe invoices still
+happen only in the owner workspace. Customer Billing reads the saved Stripe
+link and opens Stripe-hosted checkout. Recovery and offboarding stay with
+the studio owner.
+
+Once the customer project and branded hostname are verified, add its HTTPS
+origin as `PORTAL_CLIENT_ORIGIN` on the owner workspace only and redeploy the
+owner workspace. New invitation and invoice-document links then use the
+branded host, while old owner links are unaffected. Test with two disposable
+client accounts before adding the public navigation link. Do not copy an
+owner database password to a customer device or put provider secrets in
+either site's source. Use the database provider's server-only project
+connection and review database scope and backups before storing real
+customer data.

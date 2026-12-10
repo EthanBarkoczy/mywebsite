@@ -114,3 +114,9 @@ textarea { min-height: 6rem; resize: vertical; }
   .metric strong { font-size: 1.5rem; }
   .metric span { font-size: .76rem; }
 }
+
+/* Match the main site's charcoal header, sand accents and studio monogram. */
+.top { background: #111319; color: #f4f0e7; border-bottom-color: #393632; }
+.top .sign-out, .top .top-label { color: #e9e2d6; }
+.top-label { border-left-color: #5e5548; }
+.portal-mark { display: block; width: 36px; height: 36px; flex: none; border-radius: 6px; }
