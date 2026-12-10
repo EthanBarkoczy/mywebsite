@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {createHmac} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {makePortal} from "../server.mjs";
@@ -12,11 +13,11 @@ const payUrl="https://invoice.stripe.com/i/fixture";
 const auth = (email) => ({email,password});
 const start=async(server)=>{
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
-  return async (path,body,cookie) => {
+  return async (path,body,cookie,headers={}) => {
     const response=await fetch("http://127.0.0.1:"+server.address().port+path,{
       method:body ? "POST" : "GET", redirect:"manual",
-      headers:{"Content-Type":"application/json",...cookie&&{Cookie:cookie}},
-      ...body&&{body:JSON.stringify(body)},
+      headers:{"Content-Type":"application/json",...cookie&&{Cookie:cookie},...headers},
+      ...body&&{body:typeof body === "string" ? body : JSON.stringify(body)},
     });
     return {status:response.status,location:response.headers.get("location"),cookie:response.headers.get("set-cookie")?.split(";")[0],
       data:response.headers.get("content-type")?.includes("json") ? await response.json() : await response.text()};
@@ -42,17 +43,20 @@ function restrictedPool(pool) {
   };
 }
 
-test("branded client surface: invitation, own invoice, and invoice Gmail link; no owner access on client host",async () => {
+test("first-client rehearsal across protected workspace and branded client portal",async () => {
   const db=disposablePostgres();
   let owner,customer;
   const messages=[];
+  let rejectNextMail=true, invoiceCreations=0;
   const fakeProvider=async (url,opt)=>{
     const u=new URL(url);
     if (u.hostname==="gmail.googleapis.com") {
+      if (rejectNextMail) { rejectNextMail=false; return Response.json({error:{message:"Fixture rejection"}},{status:403}); }
       messages.push(Buffer.from(JSON.parse(opt.body).raw,"base64url").toString("utf8"));
       return Response.json({id:"gmail_fixture"});
     }
     assert.equal(u.hostname,"api.stripe.com");
+    if (u.pathname==="/v1/invoices") invoiceCreations++;
     const response={
       "/v1/account":{id:"acct_fixture",charges_enabled:true,payouts_enabled:true},
       "/v1/customers":{id:"cus_fixture"}, "/v1/invoices":{id:"in_fixture"},
@@ -105,7 +109,8 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
       const activation=await c("/api/auth/activate",{token:code,password});
       assert.equal(activation.status,200);
       assert.match(activation.cookie,/^cortelis_client_session=/);
-      return {id:result.data.client.id,cookie:activation.cookie};
+      assert.equal((await c("/api/auth/activate",{token:code,password})).status,410);
+      return {id:result.data.client.id,email,cookie:activation.cookie};
     }
     const first=await addClient("one@example.test");
     const second=await addClient("two@example.test");
@@ -118,7 +123,12 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
     const invoice=draft.data.document.id;
     assert.equal((await c("/document/"+invoice,null,first.cookie)).status,404);
     assert.deepEqual((await limited.query("SELECT data FROM public.records WHERE id=$1",[invoice])).rows,[]);
+    assert.equal((await action("sendDocument",{id:invoice})).status,502);
+    assert.equal(messages.length,0);
+    assert.equal((await c("/document/"+invoice,null,first.cookie)).status,404);
     assert.equal((await action("sendDocument",{id:invoice})).status,200);
+    assert.equal(invoiceCreations,1,"mail retry reuses the same Stripe invoice");
+    assert.equal((await action("sendDocument",{id:invoice})).status,409);
     assert.equal(messages.length,1);
     // Gmail encodes the text body in a second Base64 layer.
     const body=Buffer.from(messages[0].split("\r\n\r\n").at(-1),"base64").toString("utf8");
@@ -145,6 +155,11 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
       action:"newTicket", subject:"Invalid link", body:"Change hours", page:"javascript://example.test"
     },first.cookie)).status,400);
     const ticketId = ticket.data.ticket.id;
+    const task = await action("taskFromTicket",{id:ticketId,title:"Review and confirm hours"});
+    assert.equal(task.status,200);
+    assert.equal((await action("taskStatus",{id:task.data.task.id,status:"done"})).status,200);
+    assert.deepEqual((await c("/api/data",null,first.cookie)).data.tasks,[]);
+    assert.deepEqual((await limited.query("SELECT data FROM public.records WHERE id=$1",[task.data.task.id])).rows,[]);
     const publication = {id:ticketId,url:"https://example.test/hours",summary:"Published updated hours."};
     const preview = {id:ticketId,url:"https://preview.example.test/hours",summary:"Updated weekday hours."};
     const firstReview = await action("sendReview",preview);
@@ -182,6 +197,44 @@ test("branded client surface: invitation, own invoice, and invoice Gmail link; n
     assert.equal((await c("/api/action",{...report,action:"publishCareReport"},first.cookie)).status,403);
     const modifyReport = await limited.query("UPDATE public.records SET data=data WHERE id=$1",[published.data.report.id]);
     assert.equal(modifyReport.rowCount,0);
+
+    // A valid signature isn't proof that the amount and invoice match.
+    const paidAt=Math.floor(Date.now()/1000);
+    const payment={
+      id:"in_fixture",customer:"cus_fixture",status:"paid",livemode:true,currency:"usd",
+      metadata:{cortelis_document:invoice},amount_paid:2500,amount_remaining:0,
+      status_transitions:{paid_at:paidAt},
+    };
+    const delivery=(overrides={},valid=true,eventId="evt_fixture")=>{
+      const raw=JSON.stringify({id:eventId,type:"invoice.paid",livemode:true,data:{object:{...payment,...overrides}}});
+      const signature=createHmac("sha256",valid?"whsec_fixture":"whsec_wrong_fixture").update(paidAt+"."+raw).digest("hex");
+      return o("/api/webhook/stripe",raw,null,{"Stripe-Signature":"t="+paidAt+",v1="+signature});
+    };
+    assert.equal((await delivery({},false)).status,400);
+    assert.equal((await delivery({amount_paid:2499})).status,200);
+    const ownerData=async()=> (await o("/api/data",null,cookie)).data;
+    assert.equal((await ownerData()).documents.find(d=>d.id===invoice).status,"sent");
+    for (const eventId of ["evt_fixture","evt_fixture","evt_duplicate_object"])
+      assert.equal((await delivery({},true,eventId)).status,200);
+    const receipts=(await ownerData()).documents.filter(d=>d.kind==="receipt"&&d.invoiceId===invoice);
+    assert.equal(receipts.length,1);
+    const receipt=receipts[0];
+    assert.equal(receipt.status,"draft");
+    const paidView=await c("/document/"+invoice,null,first.cookie);
+    assert.equal(paidView.status,200);
+    assert.doesNotMatch(paidView.data,/Pay securely on Stripe/);
+    assert.equal((await c("/document/"+receipt.id,null,first.cookie)).status,404);
+    assert.equal((await action("publishReceipt",{id:receipt.id})).status,200);
+    assert.match((await c("/document/"+receipt.id,null,first.cookie)).data,/Receipt/);
+    assert.equal((await c("/document/"+receipt.id,null,second.cookie)).status,404);
+
+    // Closing access does not erase the trail or affect another client.
+    assert.equal((await action("saveClient",{id:first.id,name:"Sample",email:first.email,status:"paused"})).status,200);
+    assert.equal((await c("/api/data",null,first.cookie)).status,401);
+    assert.equal((await c("/api/auth/login",auth(first.email))).status,401);
+    assert.equal((await c("/api/data",null,second.cookie)).status,200);
+    assert.equal((await ownerData()).documents.find(d=>d.id===receipt.id).status,"ready");
+    assert.equal(messages.length,1);
   } finally {
     for (const s of [owner,customer]) if(s) await new Promise(resolve=>s.close(resolve));
     await db.close();

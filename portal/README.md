@@ -224,3 +224,5 @@ does not automatically sync that refund back to the original invoice.
 For payments handled outside Stripe, use **Record external refund** only
 after returning the money. It records the date, amount, and reference without
 transferring funds, sending email, or rewriting the original receipt.
+
+Before onboarding a real client, see the [first-client rehearsal and launch checklist](FIRST-CLIENT-CHECKLIST.md).
