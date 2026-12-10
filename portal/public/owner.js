@@ -9,7 +9,7 @@ const dialogBody = $('#dialog-body');
 const notice = $('#notice');
 const labels = {overview:'Overview', inbox:'Inbox', clients:'Clients', work:'Website work', billing:'Billing', appointments:'Appointments'};
 const pretty = {
-  todo:'To do', doing:'In progress', done:'Done', open:'Open', waiting:'Waiting on client', inProgress:'In progress', review:'Ready for review', published:'Published',
+  todo:'To do', doing:'In progress', done:'Done', open:'Open', waiting:'Waiting on client', inProgress:'In progress', review:'Ready for review', published:'Published', approved:'Approved', changes:'Changes requested',
   closed:'Closed', active:'Active', paused:'Paused', requested:'Requested',
   confirmed:'Confirmed', declined:'Declined', draft:'Draft', sent:'Sent',
   paid:'Paid', ready:'Ready', issued:'Issued', received:'Received', portal:'Client portal',
@@ -23,6 +23,8 @@ let noticeTimer;
 const html = (value = '') => String(value ?? '').replace(/[&<>"']/g, a => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[a]);
 const ticketStatuses = ['open','inProgress','waiting','review','published','closed'];
 const requestCategories = {content:'Content change', broken:'Something broken', question:'Question'};
+const reviewResult = ticket => state.data.messages.find(message => message.ticketId === ticket.id &&
+  message.reviewId === ticket.review?.id && message.reviewDecision);
 const isActiveTicket = ticket => !['published','closed'].includes(ticket.status);
 const inSet = (value, options) => options.includes(value) ? value : '';
 const label = value => pretty[value] || value || 'Not set';
@@ -141,20 +143,22 @@ function overview() {
     const reply = latestPublicReply.get(t.id);
     return reply?.authorRole === 'client' || (t.status === 'open' && reply?.authorRole !== 'owner');
   });
-  const waiting = open.filter(t => ['waiting','review'].includes(t.status));
+  const waiting = open.filter(t => t.status === 'waiting' || (t.status === 'review' && !reviewResult(t)));
+  const reviewed = open.filter(t => t.status === 'review' && reviewResult(t));
   const next = tasks.filter(t => t.status !== 'done').sort((x,y) => (x.due || '9999').localeCompare(y.due || '9999'));
   const invoices = documents.filter(d => d.kind === 'invoice' && d.status === 'sent')
     .sort((x,y) => (x.due || '9999').localeCompare(y.due || '9999'));
   const upcoming = appointments.filter(a => a.status === 'requested');
   const activeClients = clients.filter(c => c.status === 'active').length;
   const requestRows = (items, fallback) => items.length
-    ? `<ul class="list">${items.slice(0,5).map(t=>row(t.subject,cname(t.clientId),pill(t.status),ticketHref(t.id))).join('')}</ul>`
+    ? `<ul class="list">${items.slice(0,5).map(t=>row(t.subject,cname(t.clientId),pill(t.status === 'review' ? reviewResult(t)?.reviewDecision || t.status : t.status),ticketHref(t.id))).join('')}</ul>`
     : empty(fallback,'');
   return head('Today',`${activeClients} active client${activeClients === 1 ? "" : "s"}`,`<a class="button" href="#inbox">Open inbox</a>`) +
     `<div class="grid-two">
       ${section('Needs a reply',requestRows(needsReply,'No new requests.'),'<a href="#inbox">See inbox</a>')}
       ${section('Next website tasks',next.length ? `<ul class="list">${next.slice(0,5).map(t=>row(t.title,`${cname(t.clientId)} · ${t.due ? fmtDate(t.due) : 'No due date'}`,pill(t.status),clientHref(t.clientId))).join('')}</ul>` : empty('Nothing due',''),'<a href="#work">See work</a>')}
       ${section('Waiting on clients',requestRows(waiting,'No pending replies or reviews.'))}
+      ${section('Client decisions',requestRows(reviewed,'No previews have been reviewed.'))}
       ${section('Outstanding invoices',invoices.length ? `<ul class="list">${invoices.slice(0,5).map(d=>row(d.number,`${cname(d.clientId)} · ${d.due ? 'Due '+fmtDate(d.due) : 'No due date'}`,html(money(d.totalCents)),'#billing')).join('')}</ul>` : empty('No unpaid invoices.',''),'<a href="#billing">See billing</a>')}
       ${section('Appointment requests',upcoming.length ? `<ul class="list">${upcoming.slice(0,5).map(a=>row(a.title,`${cname(a.clientId)} · ${a.preferred || 'Flexible'}`,pill(a.status),'#appointments')).join('')}</ul>` : empty('No appointments to confirm.',''),'<a href="#appointments">See appointments</a>')}
     </div>`;
@@ -178,22 +182,36 @@ function ticketDetail(t) {
   const emailTicket = t.source === 'email';
   const thread = state.data.messages.filter(m=>String(m.ticketId)===String(t.id)).sort((x,y)=>String(x.createdAt||'').localeCompare(String(y.createdAt||'')));
   const linked = t.clientId && state.data.tasks.find(task=>task.sourceTicketId===t.id && task.clientId===t.clientId);
+  const decision = reviewResult(t);
+  const statusOptions = emailTicket ? ticketStatuses : ticketStatuses.filter(status =>
+    !['review','published'].includes(status) || status === t.status);
   const created = t.createdAt ? fmtDate(t.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
   return `<div class="panel-heading"><h2>${html(t.subject)}</h2>${pill(t.status)}</div><p class="meta">${html([label(t.source), t.from || client(t.clientId)?.name,created].filter(Boolean).join(' · '))}</p>
-  <div class="actions"><label>Request status<select id="ticket-status" data-id="${html(t.id)}">${options(ticketStatuses,t.status)}</select></label>${emailTicket ? `<label>Organize under a client<select id="ticket-client" data-id="${html(t.id)}">${clientsOptions(t.clientId,'Unassigned')}</select></label>` : ''}</div>
+  <div class="actions"><label>Request status<select id="ticket-status" data-id="${html(t.id)}">${options(statusOptions,t.status)}</select></label>${emailTicket ? `<label>Organize under a client<select id="ticket-client" data-id="${html(t.id)}">${clientsOptions(t.clientId,'Unassigned')}</select></label>` : ''}</div>
   ${t.category || t.page || t.requestedBy ? `<p class="meta">${html([requestCategories[t.category],t.page,t.requestedBy && 'Requested by '+fmtDate(t.requestedBy)].filter(Boolean).join(' · '))}</p>` : ''}
+  ${!emailTicket ? `<div class="linked-work">
+    <h3>Preview and publication</h3>
+    ${t.review ? `<p>Version ${html(t.review.version)} · ${decision?.reviewDecision === 'approved' ? 'Approved' :
+      decision?.reviewDecision === 'changes' ? 'Changes requested' : 'Awaiting decision'}</p>
+      <p>${html(t.review.url)}</p>` : ''}
+    ${t.publication ? `<p>Published to ${html(t.publication.url)}</p>${paragraph(t.publication.summary)}` : ''}
+    ${isActiveTicket(t) ? `<div class="actions">
+      ${actionButton('sendReview',t.review ? 'Send revised preview' : 'Send preview',t.id)}
+      ${!t.review || decision?.reviewDecision === 'approved' ? actionButton('publishChange','Record publication',t.id) : ''}
+      </div>` : ''}
+    </div>` : ''}
   <div class="linked-work">
     <span class="eyebrow">Private website work</span>
     ${linked ? `<div class="actions"><strong>${html(linked.title)}</strong>${pill(linked.status)} <a href="${clientHref(t.clientId)}">Open checklist</a></div>`
       : t.clientId ? actionButton('taskFromTicket','Create checklist task',t.id)
       : '<p class="meta">Assign a client to create a private checklist task.</p>'}
   </div>
-  <div class="conversation"><article class="message"><h3>Original request</h3>${paragraph(t.body)}</article>${thread.map(m=>`<article class="message ${m.internal ? 'internal' : ''}"><h3>${html(m.deliveryKey ? 'Email reply' : m.internal ? 'Internal note' : label(m.author))}</h3><span class="meta">${html(fmtDate(m.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</span>${paragraph(m.body)}</article>`).join('')}</div>
+  <div class="conversation"><article class="message"><h3>Original request</h3>${paragraph(t.body)}</article>${thread.map(m=>`<article class="message ${m.internal ? 'internal' : ''}"><h3>${html(m.deliveryKey ? 'Email reply' : m.internal ? 'Internal note' : m.preview ? 'Preview version '+m.preview.version : m.reviewDecision ? (m.reviewDecision==='approved'?'Approved version ':'Changes requested for version ')+m.reviewVersion+' by '+m.author : label(m.author))}</h3><span class="meta">${html(fmtDate(m.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</span>${paragraph(m.body)}</article>`).join('')}</div>
   <form id="reply-form" class="compose" data-id="${html(t.id)}">
     <label>Message<textarea name="body" required maxlength="6000" placeholder="Write a reply or leave an internal note"></textarea></label>
     <div class="actions">${emailTicket
        ? `<button class="button" type="submit" name="intent" value="email">Email original sender</button><button class="button secondary" type="submit" name="intent" value="internal">Add private note</button>`
-       : `<button class="button" type="submit" name="intent" value="portal">Post reply</button><label class="check"><input name="internal" type="checkbox"> Internal note (owner only)</label>`}</div>
+       : `<button class="button" type="submit" name="intent" value="portal">Reply to client</button><button class="button secondary" type="submit" name="intent" value="internal">Add private note</button>`}</div>
     <p class="error" data-form-error role="alert" hidden></p>
   </form>`;
 }
@@ -375,6 +393,7 @@ function updateTotal() {
   target.textContent = 'Total: '+money(lines.reduce((sum,x)=>sum+(x.quantity*x.unitCents || 0),0));
 }
 const actionSuccess = {
+  sendReview:'Preview shared in the client portal.', publishChange:'Publication recorded.',
   publishCareReport:'Care summary published.', saveClient:'Client saved.', saveTask:'Website task saved.', ticketStatus:'Ticket status updated.',
   assignTicket:'Client account updated.', reply:'Message posted.', emailReply:'Email request sent to the mail service.',
   cancelInvoice:'Invoice canceled. No email was sent.', replaceInvoice:'Original canceled. Review and send the replacement draft when ready.', recordRefund:'External refund recorded. No funds were moved.',
@@ -456,6 +475,19 @@ async function runCommand(command,id,button) {
       } catch {
         input.focus(); input.select(); setNotice('Link selected. Use your device’s Copy command.');
       }
+      break;
+    }
+    case 'sendReview':
+    case 'publishChange': {
+      const ticket = record('tickets',id);
+      if (!ticket) break;
+      const preview = command === 'sendReview';
+      showDialog(preview ? 'Send website preview' : 'Record website publication',formMarkup(command,
+        field('url',preview ? 'Preview URL' : 'Live page URL',preview ? '' : ticket.page,'required maxlength="500"','url')+
+        '<label>Summary<textarea name="summary" required maxlength="2500" rows="5"></textarea></label>'+
+        (preview ? '<p class="meta">Use a version-specific link so clients can review the same preview later.</p>' :
+          '<input type="hidden" name="reviewId" value="'+html(ticket.review?.id)+'"><p class="meta">Record this after deploying the change to the live website.</p>'),
+        preview ? 'Share preview' : 'Record publication',id));
       break;
     }
     case 'newCareReport':

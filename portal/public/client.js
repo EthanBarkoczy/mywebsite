@@ -7,7 +7,7 @@ const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZ
 const timeFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Denver' });
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const statusLabels = {
-  active: 'Active', paused: 'Paused', open: 'Received', inProgress: 'In progress', waiting: 'Waiting on you', review: 'Ready to review', closed: 'Closed',
+  active: 'Active', paused: 'Paused', open: 'Received', inProgress: 'In progress', waiting: 'Waiting on you', review: 'Ready to review', closed: 'Closed', approved: 'Approved', changes: 'Changes requested',
   requested: 'Requested', confirmed: 'Confirmed', declined: 'Declined', sent: 'Sent', paid: 'Paid',
   published: 'Published', issued: 'Issued', ready: 'Available', overdue: 'Overdue', void: 'Void',
 };
@@ -64,13 +64,14 @@ function newest(items) {
 function overview() {
   const client = data.clients[0];
   const site = publicWebsite(client?.website);
-  const needsReply = newest(data.tickets).filter((item) => ['waiting', 'review'].includes(item.status));
+  const needsReply = newest(data.tickets).filter((item) => item.status === 'waiting' ||
+    (item.status === 'review' && (!item.review || !reviewDecision(item))));
   const outstanding = data.documents.filter((item) => item.kind === 'invoice' && item.status === 'sent')
     .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
   const recent = newest(data.tickets).slice(0, 4);
   const latestReport = sortedReports()[0];
   const requestRow = (item) => '<li><div class="row-head"><a class="text-link" href="' +
-    escape(ticketLink(item)) + '">' + escape(item.subject) + '</a>' + pill(item.status) + '</div></li>';
+    escape(ticketLink(item)) + '">' + escape(item.subject) + '</a>' + pill(requestStatus(item)) + '</div></li>';
   const invoice = outstanding[0];
   const pay = invoice && invoicePaymentUrl(invoice, 'invoice');
   const invoiceRow = invoice ? '<li><div class="row-head"><a class="text-link" href="#billing">Invoice ' +
@@ -106,18 +107,43 @@ function care() {
         escape(report.nextSteps) + '</p>' : '') + '</article>').join('') + '</div>' :
       empty('Your care summaries will appear here when they’re published.'));
 }
+function reviewDecision(ticket) {
+  return data.messages.find(message => message.ticketId === ticket.id &&
+    message.reviewId === ticket.review?.id && message.reviewDecision);
+}
+function requestStatus(ticket) {
+  return ticket.status === 'review' ? reviewDecision(ticket)?.reviewDecision || ticket.status : ticket.status;
+}
+function reviewPanel(ticket) {
+  const preview = publicWebsite(ticket.review?.url);
+  if (ticket.status !== 'review' || !preview || reviewDecision(ticket)) return '';
+  return '<div class="entry"><h3>Review version ' + escape(ticket.review.version) + '</h3>' +
+    '<p><a class="button" target="_blank" rel="noopener noreferrer" href="' + escape(preview) + '">Open preview ↗</a></p>' +
+    '<form class="stack" data-action="decideReview" data-id="' + escape(ticket.id) + '">' +
+    '<input type="hidden" name="reviewId" value="' + escape(ticket.review.id) + '">' +
+    '<label>Feedback<textarea name="feedback" maxlength="2500" rows="3"></textarea></label>' +
+    '<div class="inline"><button class="button primary" name="reviewDecision" value="approved" type="submit">Approve version</button>' +
+    '<button class="button" name="reviewDecision" value="changes" type="submit">Request changes</button></div></form></div>';
+}
 function thread(ticket) {
   const routed = location.hash === ticketLink(ticket);
   const page = publicWebsite(ticket.page);
   const replies = newest(data.messages.filter((m) => m.ticketId === ticket.id && !m.internal)).reverse();
   return '<li><details class="thread" data-ticket="' + escape(ticket.id) + '"' + (routed || expanded === ticket.id ? ' open' : '') +
-    '><summary><span class="row-heading">' + escape(ticket.subject) + '</span> ' + pill(ticket.status) +
+    '><summary><span class="row-heading">' + escape(ticket.subject) + '</span> ' + pill(requestStatus(ticket)) +
     '</summary><p class="meta">Opened ' + escape(date(ticket.createdAt)) +
     (ticket.requestedBy ? ' · Requested by ' + escape(date(ticket.requestedBy)) : '') + '</p>' +
     (ticket.statusChangedAt ? '<p class="meta">Status updated ' + escape(activityDate(ticket.statusChangedAt)) + '</p>' : '') +
     (page ? '<p><a class="text-link" href="' + escape(page) + '" target="_blank" rel="noopener noreferrer">Related page ↗</a></p>' : '') + '<p class="prose">' + escape(ticket.body) + '</p>' +
     replies.map((m) => '<div class="entry"><span class="row-heading">' + escape(m.author || 'Update') + '</span><p class="meta">' +
-      escape(activityDate(m.createdAt)) + '</p><p class="prose">' + escape(m.body) + '</p></div>').join('') +
+      escape(activityDate(m.createdAt)) + '</p>' +
+      (m.preview ? '<p>Preview version ' + escape(m.preview.version) + '</p>' : '') +
+      (m.reviewDecision ? '<p>' + (m.reviewDecision === 'approved' ? 'Approved version ' : 'Requested changes to version ') +
+        escape(m.reviewVersion) + '</p>' : '') +
+      '<p class="prose">' + escape(m.body) + '</p></div>').join('') + reviewPanel(ticket) +
+    (ticket.publication ? '<div class="entry"><h3>Published change</h3><p class="prose">' +
+      escape(ticket.publication.summary) + '</p><a class="text-link" href="' + escape(publicWebsite(ticket.publication.url)) +
+      '" target="_blank" rel="noopener noreferrer">Open live page ↗</a></div>' : '') +
     (['closed', 'published'].includes(ticket.status) ? '<p class="field-note">This request is complete. Use the new request form if you need more help.</p>' :
       '<form class="stack" data-action="reply" data-id="' + escape(ticket.id) +
       '"><label>Add a reply to ' + escape(ticket.subject) + '<textarea name="body" required maxlength="6000" rows="3"></textarea></label>' +
@@ -281,7 +307,8 @@ view.addEventListener('submit', async (event) => {
   if (pending) return;
   const action = form.dataset.action;
   const payload = Object.fromEntries([...new FormData(form)].map(([key, val]) => [key, String(val).trim()]));
-  const button = form.querySelector('button[type="submit"]');
+  const button = event.submitter || form.querySelector('button[type="submit"]');
+  if (action === 'decideReview') payload.reviewDecision = button.value;
   if ((('title' in payload) && !payload.title) || (('subject' in payload) && !payload.subject) ||
       (('body' in payload) && !payload.body) || (('preferred' in payload) && !payload.preferred)) {
     showNotice('Please fill in the required fields before sending.', true);
@@ -298,18 +325,18 @@ view.addEventListener('submit', async (event) => {
     saved = true;
     // Clear the form only once the server accepts the action, even if the refresh fails.
     form.reset();
-    if (action === 'reply') expanded = payload.id;
+    if (action === 'reply' || action === 'decideReview') expanded = payload.id;
     if (action === 'newTicket' && result.ticket?.id) expanded = result.ticket.id;
     await refresh();
     render();
-    if (action === 'reply') {
+    if (action === 'reply' || action === 'decideReview') {
       const selector = '[data-ticket="' + CSS.escape(payload.id) + '"] summary';
       view.querySelector(selector)?.focus();
     } else {
       view.querySelector('.page-title h1')?.setAttribute('tabindex', '-1');
       view.querySelector('.page-title h1')?.focus();
     }
-    showNotice({ newTicket: 'Your support request was submitted.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
+    showNotice({ newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
   } catch (err) {
     showNotice(saved ? 'Saved, but the workspace could not refresh. Reload to see the update.' :
       err instanceof SyntaxError || err instanceof TypeError ? 'Could not reach the portal. Please try again.' : err.message, true);

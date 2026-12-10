@@ -122,7 +122,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       env.GMAIL_REFRESH_TOKEN || env.RESEND_API_KEY || env.RESEND_WEBHOOK_SECRET))
     throw new Error("Client deployments cannot use owner bootstrap, payment, or mail credentials.");
   const allowedClientAssets = new Set(["cortelis-mark.webp","login.js","login.css","client.js","client.css","print.js","print.css"]);
-  const clientActions = new Set(["newTicket","reply","requestAppointment"]);
+  const clientActions = new Set(["newTicket","reply","requestAppointment","decideReview"]);
   if (env.VERCEL === "1" && (!env.DATABASE_URL || env.PORTAL_DEMO === "1"))
     throw new Error("Vercel requires DATABASE_URL and demo mode off.");
   if (production && (!env.PORTAL_ORIGIN || !origin.startsWith("https://") || (!env.DATABASE_URL && !pool &&
@@ -376,10 +376,58 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           category, page, requestedBy, status:"open", source:"portal", from:user.email
         }) };
       }
+      case "sendReview":
+      case "publishChange":
       case "ticketStatus": {
         owner(user);
-        const t = (await requireRecord("tickets",body.id));
-        return {ticket:(await put("tickets",{...t,status:option(body.status,values.ticket),statusChangedAt:now()}))};
+        return await transaction(async () => {
+          const t = await requireRecord("tickets",body.id);
+          if (body.action === "ticketStatus") {
+            const status = option(body.status,values.ticket);
+            if (t.source === "portal" && ["review","published"].includes(status))
+              fail(409,"Use Send preview or Record publication.");
+            return {ticket:await put("tickets",{...t,status,statusChangedAt:now()})};
+          }
+          if (t.source !== "portal" || ["closed","published"].includes(t.status))
+            fail(409,"Use an active portal request.");
+          const url = website(body.url);
+          if (!url) fail(400,"Enter the website URL.");
+          const summary = str(body.summary,2500,"Summary");
+          if (body.action === "sendReview") {
+            const review = {id:randomUUID(),version:(t.review?.version || 0)+1,url,summary};
+            const message = {clientId:t.clientId,ticketId:t.id,author:user.name,authorRole:"owner",internal:false,
+              body:summary,preview:{...review}};
+            await put("messages",message);
+            return {ticket:await put("tickets",{...t,review,status:"review",statusChangedAt:now()})};
+          }
+          if ((t.review?.id || "") !== (body.reviewId ?? ""))
+            fail(409,"The preview changed. Refresh the request before recording publication.");
+          if (t.review) {
+            const approved = (await list("messages",t.clientId)).some(m=>m.ticketId===t.id &&
+              m.reviewId===t.review.id && m.reviewDecision==="approved" && m.authorRole==="client" && !m.internal);
+            if (!approved) fail(409,"The client must approve the current preview before publication.");
+          }
+          return {ticket:await put("tickets",{...t,publication:{url,summary},status:"published",statusChangedAt:now()})};
+        });
+      }
+      case "decideReview": {
+        clientUser(user);
+        return await transaction(async () => {
+          const t = await requireRecord("tickets",body.id,user);
+          if (t.source !== "portal" || t.status !== "review" || !t.review || t.review.id !== body.reviewId)
+            fail(409,"This preview is no longer awaiting review. Refresh to see the current request.");
+          const decision = option(body.reviewDecision,["approved","changes"]);
+          const previous = (await list("messages",user.clientId)).find(m=>m.ticketId===t.id &&
+            m.reviewId===t.review.id && m.reviewDecision && m.authorRole==="client" && !m.internal);
+          if (previous) {
+            if (previous.reviewDecision===decision) return {message:previous};
+            fail(409,"A decision has already been recorded for this preview.");
+          }
+          const feedback = str(body.feedback,2500,"Feedback",decision==="changes");
+          return {message:await put("messages",{clientId:t.clientId,ticketId:t.id,author:user.name,authorRole:"client",
+            internal:false,reviewId:t.review.id,reviewDecision:decision,reviewVersion:t.review.version,
+            body:feedback || "Approved this preview."})};
+        });
       }
       case "assignTicket": {
         owner(user);
