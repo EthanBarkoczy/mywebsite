@@ -1,5 +1,5 @@
 /*
- * Cortelis responsive navbar. Loaded with defer, so the HTML already exists.
+ * Flourish Web Studio responsive navbar. Loaded with defer, so the HTML already exists.
  * HTML declares the button and links; CSS lays them out and draws the chevron;
  * this script only decides visibility and keeps keyboard focus usable.
  */

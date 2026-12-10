@@ -1,4 +1,4 @@
-"""Check local Cortelis pages without installing dependencies.
+"""Check local Flourish Web Studio pages without installing dependencies.
 
 Run from the repository with: python scripts/check_site.py
 This checks file references, not external URLs or interactive behavior.

@@ -1,6 +1,6 @@
-# Cortelis Studio: edit the site
+# Flourish Web Studio: edit the site
 
-Cortelis is a static site: HTML for content and structure, CSS for layout and appearance, and a little browser JavaScript for interactive controls. There is no framework, package install, or build step. The public site's files live in `Littlestarter/`; this guide and `scripts/` are outside that folder.
+Flourish Web Studio is a static site: HTML for content and structure, CSS for layout and appearance, and a little browser JavaScript for interactive controls. There is no framework, package install, or build step. The public site's files live in `Littlestarter/`; this guide and `scripts/` are outside that folder.
 
 ## Start here in VS Code
 
@@ -19,18 +19,18 @@ On Windows, if `python` is not recognized, try `py -m http.server 8000 --bind 12
 | --- | --- |
 | `Littlestarter/index.html` | Home hero, homepage example cards, email/phone boxes, service summaries |
 | `Littlestarter/examples.html` | Full Examples gallery, introductions, and call to action |
-| `Littlestarter/services.html` | Full Cortelis service descriptions |
-| `Littlestarter/contact.html` | Cortelis contact details and invitation to get in touch |
+| `Littlestarter/services.html` | Full Flourish Web Studio service descriptions |
+| `Littlestarter/contact.html` | Flourish Web Studio contact details and invitation to get in touch |
 | `Littlestarter/portfolio.html` | Old bookmark compatibility only; redirects to Examples |
 | `Littlestarter/style.css` | Shared colors, navbar, hero gradients, contact and service layout, footer |
 | `Littlestarter/examples.css` | Card layout, image cropping, gallery columns, and Examples section |
 | `Littlestarter/navigation.js` | When the menu shows, what opens/closes it, and where keyboard focus goes |
-| `Littlestarter/images/` | Cortelis artwork; `grand-valley.webp` is the landscape hero, `cortelis-mark.webp` the navbar mark |
+| `Littlestarter/images/` | Flourish Web Studio artwork; `grand-valley.webp` is the landscape hero, `flourish-wordmark.webp` the navbar wordmark and `flourish-mark.webp` the favicon |
 | `Littlestarter/examples/hedge/` | Unofficial Hedge redesign: Home, Bullion, About, FAQ, Visit, and booking/owner demo |
 | `Littlestarter/examples/roofing/` | Fictional Red Rim Roofing: Home, Services, About, and estimate demo |
 | `Littlestarter/examples/landscaping/` | Fictional Juniper & Gravel: Home, Services, About, and consultation demo |
 
-The three concept sites are self-contained. Each has its own HTML, CSS, menu code, and imagery; changing the Cortelis palette won't recolor them. Within a folder, `href="about.html"` opens that concept's About page. `href="../../examples.html"` goes up two folders to the Cortelis gallery.
+The three concept sites are self-contained. Each has its own HTML, CSS, menu code, and imagery; changing the Flourish Web Studio palette won't recolor them. Within a folder, `href="about.html"` opens that concept's About page. `href="../../examples.html"` goes up two folders to the Flourish Web Studio gallery.
 
 ## Edit or add a concept
 
@@ -38,7 +38,7 @@ The three concept sites are self-contained. Each has its own HTML, CSS, menu cod
 
 **To add a concept**, create a lowercase folder like `Littlestarter/examples/coffee-shop/`. A good starting point is a copy of a fictional site's Home, About, and Services pages and that site's stylesheet and menu script. Rename the business and page titles, replace the copied words and imagery, and remove links to any pages you aren't keeping. Keep a visible concept label and the link back to `../../examples.html`. Use only imagery you own or have permission to use. For the gallery, aim for a wide, optimized WebP with enough margin for a little cropping.
 
-Add one complete article inside `.example-grid` in **both** Cortelis pages. Each card has **two** links, the photo and the text. Update both:
+Add one complete article inside `.example-grid` in **both** Flourish Web Studio pages. Each card has **two** links, the photo and the text. Update both:
 
 ~~~html
 <article class="example-card">
@@ -76,14 +76,14 @@ background:
 - **Darken or lighten:** in `rgba(var(--hero-overlay-rgb), 0.82)`, the last number is opacity: `0` is fully clear and `1` is fully opaque. Try `0.90` on the left for brighter photos. A percentage such as `50%` is the position along the gradient, not the opacity.
 - **Change the angle:** `90deg` goes left to right; `180deg` goes top to bottom. The phone rule below the desktop rule uses a vertical overlay and a different crop. Check the heading and both links at phone and desktop widths after every change.
 
-The landscape is shared by the Cortelis Home, Services, and Contact heroes. The Examples page uses a different introduction without the landscape. The concept projects each have separate hero styles.
+The landscape is shared by the Flourish Web Studio Home, Services, and Contact heroes. The Examples page uses a different introduction without the landscape. The concept projects each have separate hero styles.
 
 ## Change a navbar or learn the selectors
 
-For Cortelis, change the link list in **Home, Examples, Services, and Contact**. Each page marks only its own link with `aria-current="page"`. The Menu button's `aria-controls="primary-nav"` points to `<nav id="primary-nav">`. The button starts hidden and the links start visible, so navigation still works without JavaScript. On a small screen, the script shows the button, toggles the nav's `hidden` attribute and updates `aria-expanded`. Escape closes it and returns focus to the button.
+For Flourish Web Studio, change the link list in **Home, Examples, Services, and Contact**. Each page marks only its own link with `aria-current="page"`. The Menu button's `aria-controls="primary-nav"` points to `<nav id="primary-nav">`. The button starts hidden and the links start visible, so navigation still works without JavaScript. On a small screen, the script shows the button, toggles the nav's `hidden` attribute and updates `aria-expanded`. Escape closes it and returns focus to the button.
 
 - **Spacing:** start with `--nav-padding-y` and `--nav-hit-area` near the top of `style.css`. The navbar can look slim without shrinking the link targets below the current 44px.
-- **Breakpoint:** Cortelis's small menu switches at **640px** in both `style.css` and `navigation.js`. Change those together. There is also a separate hero-art query at 640px; change that only if the picture should switch at the same new width.
+- **Breakpoint:** Flourish Web Studio's small menu switches at **640px** in both `style.css` and `navigation.js`. Change those together. There is also a separate hero-art query at 640px; change that only if the picture should switch at the same new width.
 - **Concept navbars:** Hedge pairs `hedge.css` and `menu.js` at **810px**; Red Rim pairs `roofing.css` and `roofing.js` at **740px**; Juniper & Gravel pairs `style.css` and `site.js` at **680px**. Each lives inside its own concept folder.
 
 | Selector you’ll see | What it means in this site |
@@ -110,7 +110,7 @@ For Cortelis, change the link list in **Home, Examples, Services, and Contact**.
 ## Before you commit
 
 1. Run `python scripts/check_site.py` (or `py scripts/check_site.py` on Windows) from the repo root. It checks local HTML links, images, fragment IDs, stylesheet URLs, and whether the two galleries point to the same examples. It does not test external links or replace opening the site in a browser.
-2. Click **Home → Examples → each concept → Back to Cortelis Examples**. Verify the photos load, menus open and close, and the highlighted tab matches the current page.
+2. Click **Home → Examples → each concept → Back to Flourish Web Studio Examples**. Verify the photos load, menus open and close, and the highlighted tab matches the current page.
 3. Test a phone-sized window. Tab through the links, open the menu with Enter, and close it with Escape. Check the hero text and footer on a short and a long page.
 4. If you change a demo, run it with fictional input. For Hedge, open the owner view in the same browser and confirm the request status changes in the customer view.
 
