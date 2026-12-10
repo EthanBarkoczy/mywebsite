@@ -90,6 +90,12 @@ function clientDetailId() {
   try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
 }
 function clientHref(id) { return '#clients/'+encodeURIComponent(id); }
+function clientBillingHref(id) { return '#billing/client/'+encodeURIComponent(id); }
+function billingClientId() {
+  const raw = location.hash.match(/^#billing\/client\/([^/]+)$/)?.[1];
+  try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
+}
+function billingDocHref(id) { return '#billing/'+encodeURIComponent(id); }
 function ticketHref(id) { return '#inbox/'+encodeURIComponent(id); }
 function ticketRouteId() {
   const raw = location.hash.match(/^#inbox\/([^/]+)$/)?.[1];
@@ -178,13 +184,15 @@ function overview() {
     href:clientHref(task.clientId),action:task.status === 'doing' ? 'Continue work' : 'Open checklist'});
   const due = remaining.filter(task=>task.due && task.due <= today).map(taskItem);
   const later = remaining.filter(task=>!task.due || task.due > today).map(taskItem);
-  const billing = documents.filter(doc=>doc.deliveryHold || (doc.kind === 'invoice' && doc.status === 'sent' && doc.due && doc.due < today))
-    .sort(byDue).map(doc=>({title:doc.number,detail:cname(doc.clientId)+' · '+money(doc.totalCents),href:'#billing/'+encodeURIComponent(doc.id),
-      action:doc.deliveryHold ? 'Check email delivery' : 'Review overdue invoice'}));
+  const billing = documents.map(doc=>({doc,step:billingNextStep(doc,today)})).filter(({step})=>step)
+    .sort((a,b)=>a.step.priority-b.step.priority || byDue(a.doc,b.doc))
+    .map(({doc,step})=>({title:doc.number,detail:cname(doc.clientId)+' · '+money(doc.totalCents),
+      href:billingDocHref(doc.id),action:step.action,priority:step.priority}));
+  const billingDrafts = billing.filter(item=>item.priority>=3);
   const meetings = appointments.filter(item=>item.status === 'requested').map(item=>({title:item.title,
     detail:cname(item.clientId)+' · '+item.preferred,href:'#appointments/'+encodeURIComponent(item.id),action:'Review meeting request'}));
-  const items = [...billing.filter(item=>item.action==='Check email delivery'),...ready,...due,...meetings,
-    ...billing.filter(item=>item.action!=='Check email delivery')];
+  const items = [...billing.filter(item=>item.priority<2),...ready,...due,...meetings,
+    ...billing.filter(item=>item.priority===2)];
   const queue = (entries) => `<ul class="list guided-list">${entries.map(item=>`<li><a href="${html(item.href)}">
     <span><strong>${html(item.title)}</strong><span class="meta">${html(item.detail)}</span></span>
     <span class="guided-action">${html(item.action)} <span aria-hidden="true">›</span></span></a></li>`).join('')}</ul>`;
@@ -201,6 +209,7 @@ function overview() {
       </section>
       ${rest.length ? section('Also needs attention',queue(rest)) : ''}
       ${later.length > (items.length ? 0 : 1) ? `<details class="panel guided-disclosure"><summary>Upcoming website work</summary>${queue(items.length ? later : later.slice(1))}</details>` : ''}
+      ${billingDrafts.length ? section('Billing drafts to review',queue(billingDrafts)) : ''}
       ${waiting.length ? `<details class="panel guided-disclosure"><summary>Waiting on clients · ${waiting.length}</summary>${queue(waiting)}</details>` : ''}
     </div>`;
 }
@@ -280,6 +289,36 @@ const templates = [['','No starter checklist'],['launch','Website launch'],['car
 function templateOptions(allowNone = true) {
   return templates.filter(([key])=>allowNone || key).map(([key,name])=>option(key,name,'')).join('');
 }
+// One next step per billing record. Both Today and client detail use the same
+// ordering, so a stuck send is never presented as an ordinary draft.
+function billingNextStep(doc,today) {
+  if (doc.status === 'void') return null;
+  if (doc.deliveryHold) return {priority:0,action:'Check email delivery',reason:'Check Gmail Sent before attempting another send.'};
+  if (doc.voidRequest) return {priority:1,action:'Review pending cancellation',reason:'Confirm that the old Stripe payment link is closed before moving on.'};
+  if (doc.kind==='invoice' && doc.status==='sent' && doc.due && doc.due<today)
+    return {priority:2,action:'Review overdue invoice',reason:'Check whether payment has arrived before following up.'};
+  if (doc.status==='draft' && doc.kind==='receipt') return {priority:3,action:'Review receipt draft',reason:'Check the receipt before you publish it or email it to the client.'};
+  if (doc.status==='draft' && doc.kind==='invoice') return {priority:4,
+    action:doc.stripeStartedAt ? 'Finish invoice email' : 'Review invoice draft',
+    reason:doc.stripeStartedAt ? 'Use the existing payment link. Do not create a second invoice.' : 'Review the invoice, then decide whether to publish or email it.'};
+  return null;
+}
+function clientBilling(c) {
+  const docs = state.data.documents.filter(doc=>doc.clientId===c.id);
+  const today = localStudioDate();
+  const next = sortedNewest(docs).map(doc=>({doc,step:billingNextStep(doc,today)})).filter(({step})=>step)
+    .sort((a,b)=>a.step.priority-b.step.priority)[0];
+  const issued = docs.filter(doc=>doc.kind==='invoice' && doc.status==='sent');
+  const outstanding = issued.reduce((total,doc)=>total+Number(doc.totalCents||0),0);
+  const summary = issued.length ? issued.length+' unpaid '+(issued.length===1?'invoice':'invoices')+' · '+money(outstanding) :
+    'No issued invoices are awaiting payment.';
+  return section('Client billing',`<p class="meta">${html(summary)}</p>
+    ${next ? `<div class="guided-focus"><span class="eyebrow">Next billing step</span><h3>${html(next.doc.number)} · ${money(next.doc.totalCents)}</h3>
+      <p>${html(next.step.reason)}</p><a class="button" href="${html(billingDocHref(next.doc.id))}">${html(next.step.action)}</a></div>` :
+      '<p>Start a private draft when you have agreed on the amount to bill. Nothing is sent automatically.</p>'}
+    ${docs.length ? `<p><a href="${html(clientBillingHref(c.id))}">View this client’s invoices and receipts</a></p>` : ''}`,
+    actionButton('draftClientInvoice','Draft invoice for this client',c.id));
+}
 function clientDetail(c) {
   const tasks = state.data.tasks.filter(t=>String(t.clientId)===String(c.id));
   const reports = state.data.careReports.filter(report=>report.clientId===c.id).sort((a,b)=>b.month.localeCompare(a.month));
@@ -297,7 +336,7 @@ function clientDetail(c) {
      <div class="actions">${linkedTicketLink(t)}${actionButton('editTask','Edit',t.id)}${actionButton('deleteTask','Remove',t.id)}</div>
     </li>`).join('')}</ul>` : empty(count ? 'No tasks match this filter' : 'No checklist tasks',count ? 'Choose a different filter to see the rest of this checklist.' : 'Add a task or apply a starter checklist for this client.');
   return `<a class="back-link" href="#clients">← All clients</a>`+head(c.name,'Track this website’s tasks and manage client access without leaving this page.',actionButton('newTask','Add task',c.id,''),'Client workspace')+
-    readout+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
+    readout+clientBilling(c)+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
     <div class="filter-bar"><label>Show tasks<select id="checklist-filter">${[['all','All tasks'],['remaining','Still to do'],['done','Completed']].map(([key,name])=>option(key,name,state.checklistFilter)).join('')}</select></label></div>${rows}</section>`+
     section('Published care summaries',reports.length ? `<ul class="list">${reports.map(report=>
       `<li class="row"><div class="row-main"><strong>${html(fmtDate(report.month+'-01',{month:'long',year:'numeric'}))}</strong>
@@ -336,9 +375,13 @@ function invoiceActions(doc) {
     (doc.status === 'sent' ? actionButton('replaceInvoice','Edit via replacement',doc.id) : '');
 }
 function billing() {
-  const selected = selectedRecordId('billing');
+  const scopedId = billingClientId();
+  const selected = scopedId ? '' : selectedRecordId('billing');
+  const account = client(scopedId);
+  const selectedClient = client(record('documents',selected)?.clientId);
   const documents = sortedNewest(state.data.documents).filter(d=>
-    selected ? d.id === selected : !state.documentsFilter || d.kind === state.documentsFilter);
+    selected ? d.id === selected : (!scopedId || d.clientId === scopedId) &&
+      (scopedId || !state.documentsFilter || d.kind === state.documentsFilter));
   const entries = documents.map(d=>[
     `<strong>${html(d.number || 'Draft')}</strong><span class="meta">${html(label(d.kind))}</span>`,
     html(cname(d.clientId)),html(d.paidOn ? fmtDate(d.paidOn) : d.due ? fmtDate(d.due) : (d.issuedAt ? fmtDate(d.issuedAt) : 'Not set')),money(d.totalCents),
@@ -356,8 +399,12 @@ function billing() {
     ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold && !d.voidRequest && !d.stripeStartedAt ? actionButton('payment','Record payment',d.id) : ''}
     ${invoiceActions(d)}</div>`,
   ]);
-  const filters = selected ? '<p class="filter-bar"><a href="#billing">See all billing documents</a></p>' : `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
-  return head('Billing','Manage invoices, record payments and refunds, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
+  const filters = selected ? `<p class="filter-bar">${selectedClient ? `<a href="${html(clientBillingHref(selectedClient.id))}">Back to this client’s billing</a>` : '<a href="#billing">See all billing documents</a>'}</p>` : scopedId ?
+    `<p class="filter-bar">${account ? `<a href="${html(clientHref(account.id))}">Back to client workspace</a> · ` : ''}<a href="#billing">See all billing documents</a></p>` : `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
+  return head(account ? account.name+' billing' : 'Billing',
+    account ? 'Invoices and receipts for this client only.' : 'Manage invoices, record payments and refunds, and send receipts.',
+    actionButton(account ? 'draftClientInvoice' : 'newInvoice','Draft invoice',account?.id||'','')+
+    (!scopedId && state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
     `<section class="panel" aria-label="Billing documents">${filters}${entries.length?table(['Document','Client','Date','Total','Status','Actions'],entries):empty('No documents here','Draft an invoice to get started. A receipt is created after you record payment.')}</section>`;
 }
 function appointments() {
@@ -418,10 +465,12 @@ function lineMarkup(line={}) {
   ${field('unit','Unit price ($)',line.unitCents == null ? '' : (line.unitCents/100).toFixed(2),'required min="0" max="100000" step="0.01"','number')}
   <button class="close" type="button" data-command="removeLine" aria-label="Remove line item">×</button></div>`;
 }
-function invoiceForm(draft) {
+function invoiceForm(draft,presetClient) {
   if (!state.data.clients.length) return setNotice('Add a client before drafting an invoice.',true);
   showDialog(draft ? 'Edit invoice draft' : 'Draft invoice',formMarkup('draftInvoice',`<p class="meta">Drafts stay private until you publish or email them. Check details before sending.</p>
-   <div class="field-grid"><label>Client<select required name="clientId" autofocus>${clientsOptions(draft?.clientId)}</select></label>${field('due','Due date',dateValue(draft?.due),'required','date')}</div>
+   <div class="field-grid">${presetClient ? `<div><strong>Bill to</strong><p>${html(presetClient.name)}</p><input type="hidden" name="clientId" value="${html(presetClient.id)}"></div>` :
+    `<label>Client<select required name="clientId" autofocus>${clientsOptions(draft?.clientId)}</select></label>`}
+    ${field('due','Due date',dateValue(draft?.due),presetClient?'required autofocus':'required','date')}</div>
    <div id="invoice-lines" class="invoice-lines">${draft?.lines?.length ? draft.lines.map(lineMarkup).join('') : lineMarkup()}</div>
    <div class="actions">${actionButton('addLine','Add line item')}<strong id="invoice-total">Total: $0.00</strong></div>`,'Save draft',draft?.id));
   updateTotal();
@@ -584,6 +633,11 @@ async function runCommand(command,id,button) {
       break;
     }
     case 'newInvoice': invoiceForm(); break;
+    case 'draftClientInvoice': {
+      const account = client(id);
+      if (account) invoiceForm(null,account);
+      break;
+    }
     case 'editInvoice': invoiceForm(record('documents',id)); break;
     case 'addLine': {
       const list = $('#invoice-lines',dialogBody);
