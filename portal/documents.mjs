@@ -8,9 +8,9 @@ export function documentHtml(doc, client, issuer, isOwner, manualRefunds = []) {
   const title = doc.kind === "receipt" ? "Receipt" : "Invoice";
   const status = doc.status === "void" ? "Canceled" : doc.kind === "receipt" && doc.status !== "draft" ? "Paid" : doc.status;
   const heading = title + " " + doc.number;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(heading)} | Cortelis Studio</title><link rel="stylesheet" href="/print.css"><script src="/print.js" defer></script></head>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(heading)} | Flourish Web Studio</title><link rel="stylesheet" href="/print.css"><script src="/print.js" defer></script></head>
 <body><div class="toolbar"><a href="${isOwner ? "/owner" : "/client"}">← Back to ${isOwner ? "workspace" : "portal"}</a><button type="button" id="print">Print or save PDF</button></div>
-<main><header><div><p class="eyebrow">CORTELIS STUDIO</p><h1>${esc(title)}</h1><p>${esc(doc.number)}</p></div><span class="badge">${esc(status)}</span></header>
+<main><header><div><p class="eyebrow">FLOURISH WEB STUDIO</p><h1>${esc(title)}</h1><p>${esc(doc.number)}</p></div><span class="badge">${esc(status)}</span></header>
 <div class="summary"><div><h2>From</h2><p>${esc(issuer.name)}<br>${esc(issuer.email)}<br>${esc(issuer.address)}</p></div>
 <div><h2>${doc.kind === "receipt" ? "Received from" : "Bill to"}</h2><p>${esc(client.name)}<br>${esc(client.email)}</p></div>
 <div><h2>Issued</h2><p>${doc.issuedAt ? esc(date(doc.issuedAt)) : "Not issued yet"}</p>${doc.kind === "receipt" && doc.paidOn ? "<h2>Payment received</h2><p>" + esc(date(doc.paidOn)) + "</p>" : ""}${doc.due && doc.kind === "invoice" ? "<h2>Payment due</h2><p>" + esc(date(doc.due)) + "</p>" : ""}</div></div>

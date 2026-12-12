@@ -133,7 +133,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   const mailer = buildMailer(clientOnly ? {MAIL_TRANSPORT:"disabled"} : env,fetcher,connect);
   const stripeConfig = clientOnly ? null : buildStripe(env,fetcher);
   const stripe = stripeConfig?.mode === "live" ? stripeConfig : null;
-  const issuer = { name:env.BUSINESS_NAME || "Cortelis Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
+  const issuer = { name:env.BUSINESS_NAME || "Flourish Web Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
 
   try {
@@ -170,12 +170,12 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     const pw = await hashedPassword(DEMO_PASSWORD);
     (await transaction(async () => {
       if (await db.get("SELECT id FROM users WHERE role='owner'")) return;
-      (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?)",randomUUID(),"owner@example.test","Cortelis Studio",pw));
+      (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?)",randomUUID(),"owner@example.test","Flourish Web Studio",pw));
       const client = (await put("clients",{name:"Juniper & Gravel",email:"juniper@example.test",website:"https://example.test/",plan:"Monthly website care",status:"active"}));
       (await db.run("INSERT INTO users VALUES (?,?,?,'client',?,?)",randomUUID(),client.email,client.name,client.id,pw));
       (await put("clients",{name:"Red Rim Roofing",email:"redrim@example.test",website:"",plan:"Site launch",status:"active"}));
       const ticket = (await put("tickets",{clientId:client.id,subject:"Can we add a spring cleanup page?",body:"We’re getting more inquiries for spring cleanups. Could we give that service its own page before the season starts?",status:"open",source:"portal",from:client.email}));
-      (await put("messages",{clientId:client.id,ticketId:ticket.id,body:"Yes. A short service description and two recent photos would get us started.",author:"Cortelis Studio",internal:false}));
+      (await put("messages",{clientId:client.id,ticketId:ticket.id,body:"Yes. A short service description and two recent photos would get us started.",author:"Flourish Web Studio",internal:false}));
       (await put("tickets",{clientId:null,subject:"Website care pricing",body:"Hi! Do you offer monthly updates for an existing site?",status:"open",source:"email",from:"lead@example.test"}));
       (await put("tasks",{clientId:client.id,title:"Review homepage hero photos",due:"",status:"doing"}));
       (await put("tasks",{clientId:client.id,title:"Check broken links",due:"",status:"done"}));
@@ -921,5 +921,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = await makePortal();
   const port = Number(process.env.PORT || 4317);
   server.listen(port,process.env.HOST || (process.env.NODE_ENV==="production" ? "0.0.0.0" : "127.0.0.1"),
-    () => console.log(`Cortelis portal listening on port ${port}`));
+    () => console.log(`Flourish portal listening on port ${port}`));
 }

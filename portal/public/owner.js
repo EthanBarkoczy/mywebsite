@@ -52,7 +52,7 @@ function clientsOptions(selected,placeholder='Choose a client') {
 function actionButton(verb, caption, id = '', className = 'secondary small') {
   return `<button type="button" class="button ${className}" data-command="${verb}" data-id="${html(id)}">${html(caption)}</button>`;
 }
-function head(title,subtitle,button = '',eyebrow = 'Cortelis Studio') {
+function head(title,subtitle,button = '',eyebrow = 'Flourish Web Studio') {
   return `<header class="page-head"><div><span class="eyebrow">${html(eyebrow)}</span><h1 id="page-title">${html(title)}</h1><p class="description">${html(subtitle)}</p></div>${button}</header>`;
 }
 function section(title, content, link = '') {
@@ -125,7 +125,7 @@ function render() {
     state.inboxFilter = 'all';
   }
   $('#crumb').textContent = detail ? 'Clients / '+detail.name : labels[tab];
-  document.title = labels[tab] + ' | Cortelis Studio';
+  document.title = labels[tab] + ' | Flourish Web Studio';
   for (const a of document.querySelectorAll('nav [data-tab]')) {
     if (a.dataset.tab === tab) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
@@ -629,7 +629,7 @@ async function runCommand(command,id,button) {
     case 'stripeRefund': {
       const doc = record('documents',id);
       const link = doc && stripeInvoiceDashboard(doc);
-      if (link) showDialog('Refund in Stripe',`<div class="form-stack"><p>${html(doc.number)} · ${money(doc.totalCents)}. In Stripe, open the invoice’s credit-note action and, if Stripe collected the payment, choose a refund to the original payment method. You can choose a full or partial refund there.</p><p>Stripe confirms and tracks the refund. The invoice and original receipt stay unchanged in Cortelis.</p><div class="actions"><a class="button primary" href="${link}" target="_blank" rel="noopener noreferrer">Open invoice in Stripe</a><button class="button secondary" type="button" data-close>Close</button></div></div>`);
+      if (link) showDialog('Refund in Stripe',`<div class="form-stack"><p>${html(doc.number)} · ${money(doc.totalCents)}. In Stripe, open the invoice’s credit-note action and, if Stripe collected the payment, choose a refund to the original payment method. You can choose a full or partial refund there.</p><p>Stripe confirms and tracks the refund. The invoice and original receipt stay unchanged in Flourish.</p><div class="actions"><a class="button primary" href="${link}" target="_blank" rel="noopener noreferrer">Open invoice in Stripe</a><button class="button secondary" type="button" data-close>Close</button></div></div>`);
       break;
     }
     case 'recordRefund': {
@@ -830,7 +830,7 @@ window.addEventListener('hashchange',() => {
     const me = await api('/api/me');
     if (me.user?.role!=='owner') { location.replace(me.user ? '/client' : '/login'); return; }
     state.user = me.user;
-    $('#owner-name').textContent = me.user.name || 'Cortelis';
+    $('#owner-name').textContent = me.user.name || 'Flourish';
     $('#avatar').textContent = (me.user.name || 'C').charAt(0).toUpperCase();
     await load(); render();
   } catch (error) {

@@ -164,7 +164,7 @@ function requests() {
 }
 function appointments() {
   return pageTitle('Appointments', 'Ask for a time to talk through work on your site.') +
-    '<div class="two-columns"><section class="card"><h2>Request a meeting</h2><p class="card-intro">This is a request, not a booking. Check here for confirmation from Cortelis.</p>' +
+    '<div class="two-columns"><section class="card"><h2>Request a meeting</h2><p class="card-intro">This is a request, not a booking. Check here for confirmation from Flourish.</p>' +
     '<form class="stack" data-action="requestAppointment"><label>What would you like to discuss?<input name="title" required maxlength="160" placeholder="Example: Plans for my new services page"></label>' +
     '<label>Preferred date, time, and time zone<input name="preferred" required maxlength="180" placeholder="Example: Dec 17, 2–4 p.m. Mountain"></label>' +
     '<label>Notes (optional)<textarea name="notes" maxlength="2000" rows="4" placeholder="Share another time that works or what you’d like to cover."></textarea></label>' +

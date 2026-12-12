@@ -32,7 +32,7 @@ export function buildStripe(env, fetcher) {
       const invoice = await stripe.invoices.create({
         customer:customer.id, collection_method:"send_invoice", auto_advance:false, due_date:due, currency:"usd",
         pending_invoice_items_behavior:"exclude", automatic_tax:{enabled:false},
-        metadata:{cortelis_document:doc.id}, description:"Cortelis Studio invoice " + doc.number,
+        metadata:{cortelis_document:doc.id}, description:"Flourish Web Studio invoice " + doc.number,
       },request("invoice"));
       for (const [i,line] of doc.lines.entries()) {
         await stripe.invoiceItems.create({customer:customer.id,invoice:invoice.id,currency:"usd",

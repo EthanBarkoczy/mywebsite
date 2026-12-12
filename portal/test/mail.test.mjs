@@ -99,7 +99,7 @@ test("Gmail uses only token refresh and addressed send; receipt data and identit
   assert.equal(calls[1].init.headers.Authorization,"Bearer test-access");
   assert.equal(calls[1].init.headers["Idempotency-Key"],undefined);
   const {header,body} = decode(JSON.parse(calls[1].init.body).raw);
-  assert.match(header,/^From: Cortelis Studio <studio-example@gmail\.com>\r?$/m);
+  assert.match(header,/^From: Flourish Web Studio <studio-example@gmail\.com>\r?$/m);
   assert.match(header,/^To: guest@example\.test\r?$/m);
   assert.match(header,/^Reply-To: requests@example\.test\r?$/m);
   assert.match(header,/charset="UTF-8"/);

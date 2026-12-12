@@ -55,7 +55,7 @@ function gmailMime(message, from, replyTo) {
   const messageText = String(message.text).replace(/\r\n|\r|\n/g,"\r\n");
   const body = Buffer.from(messageText, "utf8").toString("base64").match(/.{1,76}/g)?.join("\r\n") || "";
   const headers = [
-    "From: Cortelis Studio <" + from + ">",
+    "From: Flourish Web Studio <" + from + ">",
     "To: " + mailbox(message.to[0], "Recipient"),
     ...(replyTo ? ["Reply-To: " + replyTo] : []),
     "Subject: " + mimeSubject(message.subject),
@@ -241,11 +241,11 @@ export function buildMailer(env, fetcher = fetch, connect = vercelConnect) {
       ] : [doc.due && "Due: " + doc.due, doc.status !== "paid" && (doc.stripeInvoiceUrl
         ? "Pay securely online: " + doc.stripeInvoiceUrl : instructions)];
       const text = [
-        "Hi " + client.name + ",", "", "Your Cortelis Studio " + title.toLowerCase() + " " + doc.number + ":", "",
+        "Hi " + client.name + ",", "", "Your Flourish Web Studio " + title.toLowerCase() + " " + doc.number + ":", "",
         lines, "Total: " + money(doc.totalCents) + " USD",
         ...details.filter(Boolean), "", "View or save a copy after signing in: " + origin + "/document/" + encodeURIComponent(doc.id),
       ].join("\n");
-      return deliver({to:[client.email],subject:"Cortelis Studio | " + title + " " + headerText(doc.number),text},
+      return deliver({to:[client.email],subject:"Flourish Web Studio | " + title + " " + headerText(doc.number),text},
         "cortelis-document/" + doc.id);
     },
     async reply(to, ticket, text, key) {

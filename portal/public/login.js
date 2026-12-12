@@ -19,10 +19,10 @@ function showError(message) {
 }
 
 if (activating) {
-  document.title = 'Set up your account | Cortelis Studio';
+  document.title = 'Set up your account | Flourish Web Studio';
   document.querySelector('#login-heading').textContent = 'Set your password.';
   document.querySelector('#login-eyebrow').textContent = 'Client invitation';
-  document.querySelector('#login-caption').textContent = 'Choose a password to finish setting up your Cortelis account.';
+  document.querySelector('#login-caption').textContent = 'Choose a password to finish setting up your Flourish account.';
   document.querySelector('#password-label').textContent = 'New password';
   document.querySelector('#email-row').hidden = true;
   form.elements.email.required = false;
@@ -33,7 +33,7 @@ if (activating) {
   submit.textContent = 'Set password and sign in';
   if (!token) {
     submit.disabled = true;
-    showError('This invitation is missing its setup code. Ask Cortelis Studio to send you a new link.');
+    showError('This invitation is missing its setup code. Ask Flourish Web Studio to send you a new link.');
   }
 }
 
