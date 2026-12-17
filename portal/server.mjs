@@ -728,7 +728,19 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   async function handler(req,res) {
     headers(res);
     try {
-      const path = new URL(req.url,origin).pathname;
+      const requestUrl = new URL(req.url,origin);
+      const path = requestUrl.pathname;
+      // Preserve existing bookmarks, invitations and document links during the
+      // Flourish domain cutover. Only the exact former hosts may redirect.
+      const legacyHosts = clientOnly
+        ? ["portal.cortelisstudio.com","cortelis-client.vercel.app","cortelis-client-cortelis.vercel.app"]
+        : ["cortelis-workspace.vercel.app","cortelis-workspace-cortelis.vercel.app"];
+      const expectedOrigin = clientOnly ? "https://portal.flourishwebstudio.com" : "https://workspace.flourishwebstudio.com";
+      if (production && origin === expectedOrigin && (req.method === "GET" || req.method === "HEAD") &&
+          legacyHosts.includes(String(req.headers.host || "").toLowerCase())) {
+        res.writeHead(302,{Location:origin + requestUrl.pathname + requestUrl.search});
+        return res.end();
+      }
       // Public client mode is allowlisted before any authentication or
       // handler dispatch. Owner assets, setup and provider endpoints stay private.
       if (clientOnly) {
@@ -748,7 +760,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           // owner project still receives and checks the owner's credentials.
           const html = asset("login.html").toString("utf8").replace(
             "<!-- Owner sign-in link: shown only on the public client sign-in page. -->",
-            '<p class="field-note"><a href="https://cortelis-workspace-cortelis.vercel.app/login" rel="noreferrer">Owner sign-in</a></p>',
+            '<p class="field-note"><a href="https://workspace.flourishwebstudio.com/login" rel="noreferrer">Owner sign-in</a></p>',
           );
           res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
           return res.end(html);

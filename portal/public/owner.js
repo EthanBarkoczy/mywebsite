@@ -831,7 +831,7 @@ window.addEventListener('hashchange',() => {
     if (me.user?.role!=='owner') { location.replace(me.user ? '/client' : '/login'); return; }
     state.user = me.user;
     $('#owner-name').textContent = me.user.name || 'Flourish';
-    $('#avatar').textContent = (me.user.name || 'C').charAt(0).toUpperCase();
+    $('#avatar').textContent = (me.user.name || 'F').charAt(0).toUpperCase();
     await load(); render();
   } catch (error) {
     view.innerHTML = `<div class="panel"><h1>Workspace unavailable</h1><p class="description">${html(error.message)}</p><p><a href="/owner">Reload workspace</a></p></div>`;
