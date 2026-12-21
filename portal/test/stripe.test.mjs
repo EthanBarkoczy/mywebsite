@@ -14,11 +14,12 @@ const options = {
   RESEND_API_KEY:"fake-test-key", MAIL_FROM:"studio@fixture.local",
 };
 
-for (const backend of ["SQLite","Postgres"]) test(backend + ": Email invoice to signed Stripe payment and one receipt draft, without real network calls", async () => {
+for (const backend of ["SQLite","Postgres","Sync"]) test(backend + ": Email invoice to signed Stripe payment and one receipt draft, without real network calls", async () => {
   const stripeCalls = [];
   const emails = [];
   const customer = "cus_fixture", invoiceId = "in_fixture";
   const hosted = "https://invoice.stripe.com/i/fixture";
+  let paymentData;
   let declineGmail = true;
   async function provider(url, request) {
     const {pathname,hostname} = new URL(url);
@@ -33,6 +34,7 @@ for (const backend of ["SQLite","Postgres"]) test(backend + ": Email invoice to 
     switch (pathname) {
       case "/v1/account": return Response.json({id:"acct_fixture",charges_enabled:true,payouts_enabled:true});
       case "/v1/customers": return Response.json({id:customer});
+      case "/v1/invoices/in_fixture": return Response.json(paymentData);
       case "/v1/invoices": return Response.json({id:invoiceId});
       case "/v1/invoiceitems": return Response.json({id:"ii_fixture"});
       case "/v1/invoices/in_fixture/finalize": return Response.json({
@@ -42,7 +44,7 @@ for (const backend of ["SQLite","Postgres"]) test(backend + ": Email invoice to 
     }
   }
   const db = backend === "Postgres" ? disposablePostgres() : null;
-  const server = await makePortal(options,provider,db ? {pool:db.pool} : undefined);
+  const server = await makePortal(backend==="Sync" ? {...options,STRIPE_INVOICING:"sync",STRIPE_INVOICE_WEBHOOK_SECRET:""} : options,provider,db ? {pool:db.pool} : undefined);
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   try {
     let cookie;
@@ -85,13 +87,27 @@ for (const backend of ["SQLite","Postgres"]) test(backend + ": Email invoice to 
       const mac=createHmac("sha256",signingSecret).update(time+"."+raw).digest("hex");
       return request("/api/webhook/stripe",tamper ? raw+" " : raw,{"Stripe-Signature":`t=${time},v1=${mac}`});
     };
-    assert.equal((await pay({}, {}, true)).status,400);
-    assert.equal((await pay({amount_paid:1})).status,200);
-    assert.equal((await pay({customer:"cus_other"})).status,200);
-    assert.equal((await pay({}, {livemode:false})).status,200);
-    assert.equal((await request("/api/data")).body.documents.length,1);
-    const parallel = await Promise.all([pay(),pay()]);
-    assert.ok(parallel.every(x=>x.status===200));
+    if (backend === "Sync") {
+      assert.equal((await pay()).status,404);
+      paymentData = {id:invoiceId,customer,livemode:true,status:"paid",currency:"usd",amount_paid:12500,
+        amount_remaining:0,metadata:{cortelis_document:doc.id},status_transitions:{paid_at:Math.floor(Date.now()/1000)}};
+      const sync = () => act("syncInvoice",{id:doc.id});
+      for (const patch of [{customer:"wrong"},{amount_paid:1},{livemode:false},{metadata:{}},{status:"open"}]) {
+        const valid = paymentData;
+        paymentData = {...valid,...patch};
+        assert.equal((await sync()).body.paid,false);
+        paymentData = valid;
+      }
+      assert.ok((await Promise.all([sync(),sync()])).every(r=>r.body.paid));
+    } else {
+      assert.equal((await pay({}, {}, true)).status,400);
+      assert.equal((await pay({amount_paid:1})).status,200);
+      assert.equal((await pay({customer:"cus_other"})).status,200);
+      assert.equal((await pay({}, {livemode:false})).status,200);
+      assert.equal((await request("/api/data")).body.documents.length,1);
+      const parallel = await Promise.all([pay(),pay()]);
+      assert.ok(parallel.every(x=>x.status===200));
+    }
     const docs = (await request("/api/data")).body.documents;
     assert.equal(docs.find(d=>d.id===doc.id).status,"paid");
     const [receipt,...duplicates] = docs.filter(d=>d.kind==="receipt");

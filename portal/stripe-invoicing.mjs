@@ -6,8 +6,9 @@ export function buildStripe(env, fetcher) {
   const secret = env.STRIPE_INVOICE_WEBHOOK_SECRET || "";
   const account = env.STRIPE_INVOICE_ACCOUNT || "";
   const mode = env.STRIPE_INVOICING;
-  if (!["verify","live"].includes(mode) || env.PORTAL_DEMO === "1" || !/^(rk|sk)_live_/.test(key)) return null;
-  if (mode === "live" && (!secret.startsWith("whsec_") || !/^acct_[A-Za-z0-9]+$/.test(account))) return null;
+  if (!["verify","live","sync"].includes(mode) || env.PORTAL_DEMO === "1" || !/^(rk|sk)_live_/.test(key)) return null;
+  if (mode === "live" && !secret.startsWith("whsec_")) return null;
+  if (mode !== "verify" && !/^acct_[A-Za-z0-9]+$/.test(account)) return null;
   const stripe = new Stripe(key, {httpClient:Stripe.createFetchHttpClient(fetcher), timeout:5000, maxNetworkRetries:1});
 
   // Stripe retains idempotency keys for at least 24 hours. The portal freezes
@@ -22,6 +23,10 @@ export function buildStripe(env, fetcher) {
   if (mode === "verify") return {mode,check};
   return {
     mode,check,
+    async readInvoice(id) {
+      await check();
+      return stripe.invoices.retrieve(id);
+    },
     async prepare(doc) {
       const request = suffix => ({idempotencyKey:"cortelis/" + doc.id + "/" + suffix});
       const verified = await check();

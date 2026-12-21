@@ -216,3 +216,35 @@ dialog::backdrop { background: #10251ccc; }
 .guided-disclosure[open] summary, .request-tools[open] summary { margin-bottom: .65rem; }
 .request-guide { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; background: var(--soft); border-radius: 9px; padding: .85rem; margin-block: .85rem; }
 .request-tools { margin-bottom: 1rem; }
+
+:root { --sidebar:#111319; --accent:#e7d2b3; --green:#304941; --green-dark:#203a32; }
+.sidebar nav a[aria-current="page"] { background:#353237; color:#fff4df; }
+.sidebar nav a:hover { background:#413d40; }
+.brand strong { white-space:normal; }
+.cell-label { display:none; }
+@media (max-width: 750px) {
+  .sidebar nav { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+  .sidebar nav a { justify-content:center; white-space:normal; overflow-wrap:anywhere; min-height:44px; padding:.3rem .1rem; font-size:.85rem; background:#222329; }
+  .sidebar nav a > span { display:none; }
+  .sidebar nav a[aria-current="page"] { box-shadow:inset 0 -3px var(--accent); }
+  .button, .button.small, .close, .mobile-sign-out, summary { min-height:44px; }
+  input:not([type=checkbox]), textarea, select { font-size:16px; min-height:46px; }
+  dialog { margin:auto auto 0; width:100%; max-width:100%; border-radius:18px 18px 0 0; padding-bottom:calc(1rem + env(safe-area-inset-bottom)); overscroll-behavior:contain; }
+  body:has(dialog[open]) { overflow:hidden; }
+  .dialog-heading { position:sticky; top:-1rem; background:var(--white); z-index:2; }
+  .table-scroll table, .table-scroll tbody { display:block; }
+  .table-scroll thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  .table-scroll tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; padding:1rem 0; border-top:1px solid var(--border); }
+  .table-scroll td { display:block; min-width:0; padding:0; border:0; overflow-wrap:anywhere; }
+  .table-scroll td:first-child, .table-scroll td:last-child { grid-column:1/-1; }
+  .cell-label { display:block; font-size:.75rem; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .tools .button { flex:1 1 auto; }
+}
+@media(max-width:360px) { .sidebar nav a { font-size:.76rem; } }
+
+@media(prefers-reduced-motion:no-preference) {
+  .button, nav a { transition:background-color .16s, color .16s, transform .16s; }
+  .button:active { transform:scale(.98); }
+  dialog[open], #view > :first-child { animation:arrive .16s ease-out; }
+  @keyframes arrive { from { opacity:.6; transform:translateY(4px); } }
+}

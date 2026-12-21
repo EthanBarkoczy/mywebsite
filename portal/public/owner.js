@@ -63,7 +63,7 @@ function row(title,sub,tail,href) {
   return `<li class="row"><div class="row-main">${heading}<span class="meta">${html(sub)}</span></div>${tail}</li>`;
 }
 function table(columns,rows) {
-  return `<div class="table-scroll"><table><thead><tr>${columns.map(x => `<th scope="col">${html(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => '<tr>'+x.map(c => `<td>${c}</td>`).join('')+'</tr>').join('')}</tbody></table></div>`;
+  return `<div class="table-scroll"><table><thead><tr>${columns.map(x => `<th scope="col">${html(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => '<tr>'+x.map((c,i) => `<td><span class="cell-label" aria-hidden="true">${html(columns[i])}</span>${c}</td>`).join('')+'</tr>').join('')}</tbody></table></div>`;
 }
 function paragraph(text) { return `<p class="preserve">${html(text)}</p>`; }
 function setNotice(text,isError=false) {
@@ -354,10 +354,11 @@ function billing() {
       : d.voidRequest ? '' : `${d.status==='draft' ? (d.kind==='receipt' ? actionButton('editReceipt','Edit receipt draft',d.id)+actionButton('publishReceipt','Publish without email',d.id) : (d.stripeStartedAt ? '' : actionButton('editInvoice','Edit draft',d.id)+actionButton('publishInvoice','Publish without email',d.id))) : ''}
       ${d.status!=='void' && !d.mailId ? actionButton('sendDoc',d.kind==='receipt'?'Email receipt':'Email invoice',d.id) : ''}`}
     ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold && !d.voidRequest && !d.stripeStartedAt ? actionButton('payment','Record payment',d.id) : ''}
+    ${state.data.stripeInvoicing && d.kind==='invoice' && d.stripeInvoiceId && !['paid','void'].includes(d.status) ? actionButton('syncInvoice','Check payment',d.id) : ''}
     ${invoiceActions(d)}</div>`,
   ]);
   const filters = selected ? '<p class="filter-bar"><a href="#billing">See all billing documents</a></p>' : `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
-  return head('Billing','Manage invoices, record payments and refunds, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
+  return head('Billing',state.data.stripeInvoicing ? 'Use Check payment on each open Stripe invoice to confirm payment and prepare a receipt.' : 'Manage invoices, record payments and refunds, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
     `<section class="panel" aria-label="Billing documents">${filters}${entries.length?table(['Document','Client','Date','Total','Status','Actions'],entries):empty('No documents here','Draft an invoice to get started. A receipt is created after you record payment.')}</section>`;
 }
 function appointments() {
@@ -645,6 +646,13 @@ async function runCommand(command,id,button) {
     case 'publishInvoice': {
       const doc = record('documents',id);
       if (doc) confirmAction('publishInvoice',id,'Publish invoice',`Make this ${money(doc.totalCents)} invoice available in the client portal for ${cname(doc.clientId)}. No email is sent.`,'Publish invoice');
+      break;
+    }
+    case 'syncInvoice': {
+      const result = await mutate('syncInvoice',{id});
+      await load();
+      render();
+      setNotice(result.paid ? 'Stripe payment confirmed. Review the receipt draft.' : 'Full payment has not been confirmed by Stripe.');
       break;
     }
     case 'checkStripe': {

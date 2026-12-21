@@ -22,3 +22,12 @@
   .login-top .brand { font-size: 1.06rem; gap: .4rem; }
   .login-top .sign-out { font-size: .72rem; }
 }
+
+@media(max-width:680px) {
+  .login-layout { align-content:start; }
+  .login-intro { display:none; }
+  .login-panel { border:1px solid var(--border); border-radius:16px; padding:1.25rem; }
+  .login-panel h1 { font-size:2rem; }
+  #login-form { margin-top:.85rem; }
+  #login-submit { min-height:50px; background:#111319; border-color:#111319; }
+}

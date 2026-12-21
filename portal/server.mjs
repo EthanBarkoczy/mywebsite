@@ -132,7 +132,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   const { db, get, list, put, transaction, next, limited } = store;
   const mailer = buildMailer(clientOnly ? {MAIL_TRANSPORT:"disabled"} : env,fetcher,connect);
   const stripeConfig = clientOnly ? null : buildStripe(env,fetcher);
-  const stripe = stripeConfig?.mode === "live" ? stripeConfig : null;
+  const stripe = ["live","sync"].includes(stripeConfig?.mode) ? stripeConfig : null;
   const issuer = { name:env.BUSINESS_NAME || "Flourish Web Studio", email:env.BUSINESS_EMAIL || "", address:env.BUSINESS_ADDRESS || "",
     instructions:env.PAYMENT_INSTRUCTIONS || "" };
 
@@ -276,6 +276,26 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       lines:d.lines,totalCents:d.totalCents,issuedAt:null,paidOn,method,notes:"",reference,
       invoiceId:d.id,invoiceNumber:d.number,clientSnapshot:d.clientSnapshot});
     return {invoice,receipt};
+  }
+
+  // The webhook and the owner refresh share one atomic settlement check.
+  async function applyStripePayment(docId,payment) {
+    if (payment.metadata?.cortelis_document !== docId) return false;
+    return transaction(async () => {
+      const d = await get("documents",docId);
+      if (!d || d.kind !== "invoice" || !d.stripeStartedAt) return;
+      // Retry if the event beat the first write. Never use a browser
+      // redirect or client-supplied status as evidence of payment.
+      if (!d.stripeInvoiceId) fail(409,"Awaiting invoice registration.");
+      if (payment.id !== d.stripeInvoiceId || payment.customer !== d.stripeCustomerId ||
+          payment.livemode !== true || payment.status !== "paid" || payment.currency !== "usd" ||
+          payment.amount_paid !== d.totalCents || payment.amount_remaining !== 0 || ["paid","void"].includes(d.status)) return;
+      const paidAt = new Date(Number(payment.status_transitions?.paid_at) * 1000);
+      if (!Number.isFinite(paidAt.getTime()) || paidAt.getTime() <= 0) fail(409,"Missing Stripe payment date.");
+      const paidOn = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Denver",year:"numeric",month:"2-digit",day:"2-digit"}).format(paidAt);
+      await settleInvoice(d,paidOn,"Recorded in Stripe",payment.id);
+      return true;
+    });
   }
 
   async function draftToSent(doc) {
@@ -625,6 +645,19 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           mailId:"confirmed-in-sent-folder",status:d.status==="paid" ? "paid" : "sent",issuedAt:d.issuedAt || now()
         } : {})}))};
       }
+      case "syncInvoice": {
+        owner(user);
+        if (!stripe) fail(503,"Stripe invoicing is disabled.");
+        const doc = await requireRecord("documents",body.id);
+        if (doc.kind !== "invoice" || !doc.stripeInvoiceId || !doc.stripeStartedAt || doc.status === "void")
+          fail(409,"Choose a Stripe invoice.");
+        if (doc.status === "paid") return {paid:true};
+        let payment;
+        try { payment = await stripe.readInvoice(doc.stripeInvoiceId); }
+        catch { fail(502,"Could not retrieve this invoice from Stripe. Check the account and key."); }
+        await applyStripePayment(doc.id,payment);
+        return {paid:(await requireRecord("documents",doc.id)).status === "paid"};
+      }
       case "checkStripe": {
         owner(user);
         if (!stripeConfig) fail(503,"Stripe verification is not configured.");
@@ -790,7 +823,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
 
       // Webhooks use their provider signature instead of browser cookies.
       if (path === "/api/webhook/stripe") {
-        if (!stripe) fail(404,"Stripe invoicing is not configured.");
+        if (stripe?.mode !== "live") fail(404,"Stripe invoicing is not configured.");
         const raw = await rawBody(req);
         let event;
         try { event = stripe.verify(raw,req.headers["stripe-signature"]); }
@@ -799,20 +832,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         const payment = event.data?.object;
         const docId = payment?.metadata?.cortelis_document;
         if (!docId || typeof docId !== "string") return json(res,200,{ok:true});
-        await transaction(async () => {
-          const d = await get("documents",docId);
-          if (!d || d.kind !== "invoice" || !d.stripeStartedAt) return;
-          // Retry if the event beat the first write. Never use a browser
-          // redirect or client-supplied status as evidence of payment.
-          if (!d.stripeInvoiceId) fail(409,"Awaiting invoice registration.");
-          if (payment.id !== d.stripeInvoiceId || payment.customer !== d.stripeCustomerId ||
-              payment.livemode !== true || payment.status !== "paid" || payment.currency !== "usd" ||
-              payment.amount_paid !== d.totalCents || payment.amount_remaining !== 0 || ["paid","void"].includes(d.status)) return;
-          const paidAt = new Date(Number(payment.status_transitions?.paid_at) * 1000);
-          if (!Number.isFinite(paidAt.getTime()) || paidAt.getTime() <= 0) fail(409,"Missing Stripe payment date.");
-          const paidOn = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Denver",year:"numeric",month:"2-digit",day:"2-digit"}).format(paidAt);
-          await settleInvoice(d,paidOn,"Recorded in Stripe",payment.id);
-        });
+        await applyStripePayment(docId,payment);
         return json(res,200,{ok:true});
       }
 
@@ -901,7 +921,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         if (!user) fail(401,"Sign in first.");
         if (clientOnly && !clientActions.has(body.action)) fail(403,"This action is not available in the client portal.");
         if ((await limited(loginScope+"actions:"+user.id,100,60_000))) fail(429,"Too many actions. Try again in a minute.");
-        const routesWithProvider = ["sendDocument","emailReply","cancelInvoice","replaceInvoice"];
+        const routesWithProvider = ["syncInvoice","sendDocument","emailReply","cancelInvoice","replaceInvoice"];
         const perform = async () => {
           const currentUser = await getUser(req);
           if (!currentUser) fail(401,"Sign in first.");

@@ -13,7 +13,7 @@
   <header class="top">
     <a class="brand" href="#overview"><img class="portal-mark" src="/cortelis-mark.webp" width="36" height="36" alt=""><span>Flourish Web Studio</span></a>
     <span class="top-label">Client portal</span>
-    <form id="sign-out" action="/api/auth/logout" method="post"><button class="sign-out" type="submit">Sign out <span aria-hidden="true">↗</span></button></form>
+    <form id="sign-out" action="/api/auth/logout" method="post"><button class="sign-out" type="submit">Sign out</button></form>
   </header>
   <div class="workspace">
     <aside class="sidebar" aria-label="Client workspace">
@@ -22,11 +22,11 @@
         <span><strong id="workspace-name"></strong><small>Client workspace</small></span>
       </div>
       <nav class="nav" aria-label="Client portal navigation">
-        <a href="#overview" data-view="overview"><span aria-hidden="true">◈</span> Overview</a>
-        <a href="#requests" data-view="requests"><span aria-hidden="true">▤</span> Support requests</a>
-        <a href="#appointments" data-view="appointments"><span aria-hidden="true">◷</span> Appointments</a>
-        <a href="#care" data-view="care"><span aria-hidden="true">✓</span> Website care</a>
-        <a href="#billing" data-view="billing"><span aria-hidden="true">▧</span> Invoices &amp; receipts</a>
+        <a href="#overview" data-view="overview"><span aria-hidden="true">◈</span><span class="wide-name">Overview</span><span class="short-name">Home</span></a>
+        <a href="#requests" data-view="requests"><span aria-hidden="true">▤</span><span class="wide-name">Support requests</span><span class="short-name">Support</span></a>
+        <a href="#appointments" data-view="appointments"><span aria-hidden="true">◷</span><span class="wide-name">Appointments</span><span class="short-name">Meetings</span></a>
+        <a href="#care" data-view="care"><span aria-hidden="true">✓</span><span class="wide-name">Website care</span><span class="short-name">Care</span></a>
+        <a href="#billing" data-view="billing"><span aria-hidden="true">▧</span><span class="wide-name">Invoices &amp; receipts</span><span class="short-name">Billing</span></a>
       </nav>
     </aside>
     <main id="main" tabindex="-1">

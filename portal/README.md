@@ -107,6 +107,8 @@ live Stripe** then makes only an account-read request; invoice creation and
 the Stripe webhook stay disabled. Check the displayed account ID and
 charges/payouts status in Billing. This does not verify webhook delivery.
 
+For protected workspaces without a public callback, set `STRIPE_INVOICING=sync` after steps 1 and 2 and skip steps 3 and 4. Redeploy and use **Check live Stripe**. Email an invoice to generate its checkout link. Use **Check payment** on that invoice to retrieve its status from Stripe and create one receipt draft on full payment. This mode has no background updates.
+
 1. The owner activates their Stripe account and enters identity and payout
    information directly in Stripe. Copy the live account ID (`acct_…`) into
    `STRIPE_INVOICE_ACCOUNT` for the private workspace.
