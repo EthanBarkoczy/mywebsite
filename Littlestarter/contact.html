@@ -4,13 +4,36 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <!-- Shared styles first. HTML controls structure; CSS controls appearance. -->
+    <meta name="theme-color" content="#111319">
     <link rel="stylesheet" href="style.css">
     <!-- defer lets the browser build the navbar before running its script. -->
     <script src="navigation.js" defer></script>
-    <title>Flourish Web Studio | Contact</title>
+    <link rel="stylesheet" href="inquiry.css">
+    <script src="inquiry.js" defer></script>
+    <!-- Search and link previews: keep the canonical, og:url and sitemap entry aligned. -->
+    <title>Contact | Flourish Web Studio</title>
+    <meta name="description" content="Talk with Flourish Web Studio about a new site, a redesign, or ongoing updates for your Grand Junction business. Get in touch by email or phone.">
+    <link rel="canonical" href="https://www.flourishwebstudio.com/contact.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Flourish Web Studio">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:title" content="Contact | Flourish Web Studio">
+    <meta property="og:description" content="Talk with Flourish Web Studio about a new site, a redesign, or ongoing updates for your Grand Junction business. Get in touch by email or phone.">
+    <meta property="og:url" content="https://www.flourishwebstudio.com/contact.html">
+    <meta property="og:image" content="https://www.flourishwebstudio.com/images/flourish-share-studio.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Flourish Web Studio, websites for local businesses, beside a Grand Valley landscape.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Contact | Flourish Web Studio">
+    <meta name="twitter:description" content="Talk with Flourish Web Studio about a new site, a redesign, or ongoing updates for your Grand Junction business. Get in touch by email or phone.">
+    <meta name="twitter:image" content="https://www.flourishwebstudio.com/images/flourish-share-studio.jpg">
+    <meta name="twitter:image:alt" content="Flourish Web Studio, websites for local businesses, beside a Grand Valley landscape.">
     <link rel="icon" type="image/webp" href="images/flourish-mark.webp">
 </head>
 <body>
+    <a href="#main-contact" class="skip-link">Skip to content</a>
     <!-- SHARED FLOURISH WEB STUDIO NAV: mirrored in index.html, examples.html, services.html,
          and contact.html. Edit the link list in all four if it changes. This
          page’s active link alone gets aria-current="page"; #top is the footer target. -->
@@ -40,7 +63,7 @@
             <div class="hero-copy">
                 <p class="eyebrow">Contact</p>
                 <h1>Get in touch</h1>
-                <p>Have a question or want to discuss your project? Reach out to me!</p>
+                <p>Call or email me directly, or use the form below to outline your project.</p>
             </div>
         </div>
     </header>
@@ -58,12 +81,59 @@
                 <p><a href="tel:+19702004901">970-200-4901</a></p>
             </div>
         </section>
+        <section id="project-inquiry" class="content-section" aria-labelledby="inquiry-heading">
+            <div class="inquiry-card">
+                <h2 id="inquiry-heading">Tell me about your website</h2>
+                <ol class="inquiry-steps" aria-label="What happens next">
+                    <li><strong>Share your goal</strong><span>Tell me what you want customers to do on your site.</span></li>
+                    <li><strong>Talk through the options</strong><span>We can discuss what fits and what I’d need from you.</span></li>
+                    <li><strong>Review before deciding</strong><span>Agree on scope, price, and timing before any work starts.</span></li>
+                </ol>
+                <!-- Email and phone above remain available without JavaScript.
+                     This helper never submits or stores any of the visitor's details. -->
+                <form id="inquiry-form" aria-describedby="inquiry-note" hidden>
+                    <p id="inquiry-note">This prepares a draft in your browser. You review and send it yourself.</p>
+                    <p id="inquiry-example" class="inquiry-example" hidden></p>
+                    <div class="inquiry-fields">
+                        <label for="inquiry-service">What do you need?</label>
+                        <select id="inquiry-service" name="service">
+                            <option value="design">Website design or redesign</option>
+                            <option value="build">Build a website</option>
+                            <option value="care">Help maintaining a website</option>
+                            <option value="unsure" selected>Not sure yet</option>
+                        </select>
+                        <label for="inquiry-name">Business name (optional)</label>
+                        <input id="inquiry-name" name="business" maxlength="100" autocomplete="organization">
+                        <label for="inquiry-site">Current website (optional)</label>
+                        <input id="inquiry-site" name="site" maxlength="150" autocomplete="url">
+                        <label for="inquiry-details" id="inquiry-details-label">What would you like help with? (required)</label>
+                        <p class="inquiry-hint" id="inquiry-details-hint">A sentence or two is enough. Tell me what’s hard for customers right now.</p>
+                        <textarea id="inquiry-details" name="details" rows="4" required maxlength="600" aria-describedby="inquiry-details-hint"></textarea>
+                        <label for="inquiry-timing">Target date or timing (optional)</label>
+                        <input id="inquiry-timing" name="timing" maxlength="100" placeholder="e.g., Before our spring opening">
+                    </div>
+                    <button class="button-link inquiry-prepare" type="submit">Prepare email draft</button>
+                </form>
+                <div id="inquiry-draft" hidden>
+                    <h3 id="draft-heading" tabindex="-1">Your draft is ready</h3>
+                    <p>Open it in your email app, or copy the text into an email to <a id="draft-recipient"></a>.</p>
+                    <p><strong>Subject:</strong> <span id="draft-subject"></span></p>
+                    <label for="draft-text">Draft text</label>
+                    <textarea id="draft-text" rows="8" readonly></textarea>
+                    <div class="inquiry-actions">
+                        <a id="draft-open" class="button-link">Open in email app</a>
+                        <button id="draft-copy" type="button">Copy draft text</button>
+                    </div>
+                    <p id="draft-status" role="status"></p>
+                </div>
+            </div>
+        </section>
         <!-- Contact copy only: the main Flourish Web Studio site has no live booking form.
              The separate Hedge demo uses browser-local sample appointments. -->
         <section id="schedule-meeting" class="content-section">
             <div>
-                <h2>Schedule a meeting!</h2>
-                <p>I would love to chat about your project and see how I can help face to face. I'm located right here in Grand Junction, Colorado. Feel free to call and set up an in person time to talk.</p>
+                <h2>Prefer to talk it through?</h2>
+                <p>I’m based in Grand Junction. Call <a href="tel:+19702004901">970-200-4901</a> to discuss your project or ask about meeting in person.</p>
             </div>
         </section>
     </main>

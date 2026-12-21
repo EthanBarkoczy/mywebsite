@@ -6,7 +6,7 @@
 const menuToggle = document.querySelector('.menu-toggle');
 const navigation = document.getElementById('primary-nav');
 // matchMedia uses the same CSS query as the mobile navbar in style.css.
-const compactLayout = window.matchMedia('(max-width: 640px)');
+const compactLayout = window.matchMedia('(max-width: 760px)');
 
 // aria-expanded is read by assistive tools and the CSS chevron rule. hidden
 // removes the entire collapsed navigation from sight and the keyboard order.
@@ -50,3 +50,15 @@ document.querySelector('.nav-container').addEventListener('keydown', (event) => 
 compactLayout.addEventListener('change', syncMenu);
 syncMenu();
 
+
+// Dismiss the floating menu on outside taps, keyboard departure and history restore.
+const bar = menuToggle.closest('.nav-container');
+function dismissOutside(event) {
+    if (compactLayout.matches && !bar.contains(event.target)) setMenu(false);
+}
+document.addEventListener('pointerdown', dismissOutside);
+document.addEventListener('focusin', dismissOutside);
+navigation.addEventListener('click', event => {
+    if (event.target.closest('a') && compactLayout.matches) setMenu(false);
+});
+window.addEventListener('pageshow', syncMenu);

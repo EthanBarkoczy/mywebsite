@@ -4,15 +4,36 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <!-- Shared styles first. HTML controls structure; CSS controls appearance. -->
+    <meta name="theme-color" content="#111319">
     <link rel="stylesheet" href="style.css">
     <!-- Card styles come second so they can use the theme in style.css. -->
     <link rel="stylesheet" href="examples.css">
     <!-- defer lets the browser finish parsing the navbar before the script runs. -->
     <script src="navigation.js" defer></script>
-    <title>Flourish Web Studio | Website Examples</title>
+    <!-- Search and link previews: keep the canonical, og:url and sitemap entry aligned. -->
+    <title>Website Examples | Flourish Web Studio</title>
+    <meta name="description" content="Try three interactive website concepts for Grand Valley businesses: a bullion shop, a roofer, and a landscaper. These are demos, not client work.">
+    <link rel="canonical" href="https://www.flourishwebstudio.com/examples.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Flourish Web Studio">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:title" content="Website Examples | Flourish Web Studio">
+    <meta property="og:description" content="Try three interactive website concepts for Grand Valley businesses: a bullion shop, a roofer, and a landscaper. These are demos, not client work.">
+    <meta property="og:url" content="https://www.flourishwebstudio.com/examples.html">
+    <meta property="og:image" content="https://www.flourishwebstudio.com/images/flourish-share-examples.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Flourish Web Studio concept previews: roofing, landscaping, and a bullion shop.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Website Examples | Flourish Web Studio">
+    <meta name="twitter:description" content="Try three interactive website concepts for Grand Valley businesses: a bullion shop, a roofer, and a landscaper. These are demos, not client work.">
+    <meta name="twitter:image" content="https://www.flourishwebstudio.com/images/flourish-share-examples.jpg">
+    <meta name="twitter:image:alt" content="Flourish Web Studio concept previews: roofing, landscaping, and a bullion shop.">
     <link rel="icon" type="image/webp" href="images/flourish-mark.webp">
 </head>
 <body>
+    <a href="#main-content" class="skip-link">Skip to content</a>
     <!-- SHARED FLOURISH WEB STUDIO NAV: mirrored in index.html, examples.html, services.html,
          and contact.html. Edit the link list in all four if it changes. This
          page’s active link alone gets aria-current="page"; #top is the footer target. -->
@@ -37,7 +58,7 @@
             </div>
         </div>
     </header>
-    <main>
+    <main id="main-content">
         <!-- FULL EXAMPLE GALLERY. Each article is one concept, not a separate
              Flourish Web Studio page. The folder below examples/ holds each concept's own pages. -->
         <section class="examples-section examples-page" aria-labelledby="examples-heading">

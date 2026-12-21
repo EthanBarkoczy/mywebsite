@@ -281,6 +281,82 @@ footer a {
     background: var(--soft-paper);
 }
 
+/* Services comparison: start with one column so phones get a single reading
+ * order. At wider widths, equal-height cards keep the actions aligned. */
+.service-picker {
+    max-width: var(--page-width);
+    margin-inline: auto;
+}
+
+.service-intro {
+    margin-bottom: 24px;
+}
+
+.service-picker .service-intro > :is(h2, p),
+.service-picker .service-scope {
+    margin-inline: 0;
+}
+
+.service-options {
+    display: grid;
+    gap: 16px;
+}
+
+.service-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: clamp(18px, 2.4vw, 30px);
+    background: #faf7f0;
+    border: 1px solid #c6b69e;
+    border-radius: 12px;
+}
+
+.service-picker .service-card > :is(h3, p) {
+    margin-inline: 0;
+}
+
+.service-card h3 {
+    font: 400 clamp(1.45rem, 2vw, 2rem) / 1.18 Georgia, serif;
+    margin-bottom: 12px;
+}
+
+.service-kicker {
+    color: #574633;
+    font-size: .92rem;
+    font-weight: 700;
+}
+
+.service-card a:not(.button-link) {
+    color: var(--ink);
+    text-underline-offset: 3px;
+}
+
+.service-card .button-link,
+.service-unsure .button-link {
+    border: 1px solid currentColor;
+}
+
+.service-card .button-link {
+    margin-top: auto;
+}
+
+.service-picker .service-scope {
+    margin: 22px 0 0;
+    max-width: 72ch;
+}
+
+.service-unsure > div {
+    max-width: 600px;
+    margin-inline: auto;
+}
+
+@media (min-width: 850px) {
+    .service-options {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
 .text-link {
     display: block;
     max-width: 600px;
@@ -371,11 +447,11 @@ footer a {
 
 
 /* 5 | MOBILE LAYOUT
- * 640px is also in navigation.js and the landscape query below. If you change
+ * 760px is also in navigation.js and the landscape query below. If you change
  * the navbar breakpoint, update CSS and JS together. Change the hero query only
  * if you want its crop to switch at the same new width.
  * The nav goes to a new full-width row; JS controls whether that row is shown. */
-@media (max-width: 640px) {
+@media (max-width: 760px) {
     .nav-container {
         flex-wrap: wrap;
     }
@@ -428,7 +504,7 @@ footer a {
 /* Phones crop in toward the right side of the photo. The 180deg overlay runs
  * top to bottom to keep stacked text readable. Recheck contrast at both sizes
  * after changing the image, crop, or opacity. */
-@media (max-width: 640px) {
+@media (max-width: 760px) {
     .landscape-hero {
         background:
             linear-gradient(180deg, rgba(var(--hero-overlay-rgb), 0.78), rgba(var(--hero-overlay-rgb), 0.48)),
@@ -439,4 +515,50 @@ footer a {
         flex: auto;
         padding-block: 48px 56px;
     }
+}
+
+/* Keep the mobile menu above the page so opening it never moves the hero. */
+.skip-link { position: absolute; z-index: 10; top: -100px; left: 12px; background: white; color: var(--ink); padding: 12px; }
+.skip-link:focus { top: 8px; }
+html { scroll-padding-block: 1rem; }
+.hero h1, .example-intro h2, .content-section h2 { text-wrap: balance; letter-spacing: -.035em; }
+.hero-home h1 { max-width: 17ch; font-size: clamp(2.5rem, 5.6vw, 5rem); line-height: 1.03; }
+.hero-home em { color: #f2d5ab; display: block; }
+.hero .eyebrow { font-size: .72rem; letter-spacing: .11em; }
+.hero-copy > p:not(.eyebrow) { color: #f4f0e7; text-wrap: pretty; }
+.hero-actions a, .contact-box a, #footer a { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; }
+.hero-actions .button-link { gap: 12px; border-radius: 8px; }
+.hero-home .button-link::after { content: "↓"; }
+.contact-box { position: relative; }
+.contact-box a::after { content: ""; position: absolute; inset: 0; }
+.contact-box:focus-within, .contact-box:hover { background: var(--paper); }
+#footer { display: flex; gap: 8px 20px; align-items: center; flex-wrap: wrap; }
+#footer div { margin-left: auto; }
+#footer p { margin: 0; }
+@media (max-width: 760px) {
+    .nav-container:has(.menu-toggle:not([hidden])) { position: relative; z-index: 3; }
+    .menu-toggle:not([hidden]) + nav {
+        position: absolute; inset: 100% 0 auto; padding: 6px var(--gutter) 12px;
+        max-height: calc(100dvh - 78px); overflow-y: auto; background: var(--ink);
+        box-shadow: 0 16px 24px #11131933;
+    }
+    .site-nav a { min-height: 48px; font-size: 1rem; }
+    .hero-home h1 { font-size: clamp(2.5rem, 12vw, 3.6rem); }
+    .hero-home .hero-copy { padding-block: 42px 46px; }
+    .hero-actions { gap: 8px 18px; }
+    .hero-actions a { font-size: .94rem; }
+    .hero-actions .button-link { padding-inline: 14px; }
+    .landscape-hero:not(.hero-home) .hero-copy { padding-block: 32px 18px; }
+    #contact-section { gap: 10px; padding-block: 20px; }
+    .contact-box { padding: 12px; flex-basis: 270px; }
+    .contact-box h2 { font: bold .8rem Arial, sans-serif; text-transform: uppercase; letter-spacing: .1em; margin: 0; }
+    .contact-box p { margin: 0; }
+    #footer p { width: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+    .site-nav a, .button-link, .contact-box, .menu-toggle::after { transition: background-color .18s, color .18s, transform .18s; }
+    .button-link:active { transform: scale(.97); }
+    .menu-toggle:not([hidden]) + nav:not([hidden]) { animation: open-menu .16s ease-out; }
+    @keyframes open-menu { from { opacity: 0; transform: translateY(-6px); } }
 }

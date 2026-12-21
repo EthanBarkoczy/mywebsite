@@ -141,3 +141,9 @@
         grid-template-columns: 1fr;
     }
 }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .example-preview { overflow: hidden; }
+    .example-preview img { transition: transform .4s ease; }
+    .example-card:hover img { transform: scale(1.035); }
+}

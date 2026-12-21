@@ -4,15 +4,36 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <!-- Shared styles first. HTML controls structure; CSS controls appearance. -->
+    <meta name="theme-color" content="#111319">
     <link rel="stylesheet" href="style.css">
     <!-- Card styles come second so they can use the theme in style.css. -->
     <link rel="stylesheet" href="examples.css">
     <!-- defer lets the browser finish parsing the navbar before the script runs. -->
     <script src="navigation.js" defer></script>
-    <title>Flourish Web Studio | Grand Junction Web Design</title>
+    <!-- Search and link previews: keep the canonical, og:url and sitemap entry aligned. -->
+    <title>Grand Junction Web Design | Flourish Web Studio</title>
+    <meta name="description" content="Website design, development, and ongoing care for local businesses in Grand Junction and the Grand Valley. Explore sample websites or get in touch.">
+    <link rel="canonical" href="https://www.flourishwebstudio.com/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Flourish Web Studio">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:title" content="Grand Junction Web Design | Flourish Web Studio">
+    <meta property="og:description" content="Website design, development, and ongoing care for local businesses in Grand Junction and the Grand Valley. Explore sample websites or get in touch.">
+    <meta property="og:url" content="https://www.flourishwebstudio.com/">
+    <meta property="og:image" content="https://www.flourishwebstudio.com/images/flourish-share-studio.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Flourish Web Studio, websites for local businesses, beside a Grand Valley landscape.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Grand Junction Web Design | Flourish Web Studio">
+    <meta name="twitter:description" content="Website design, development, and ongoing care for local businesses in Grand Junction and the Grand Valley. Explore sample websites or get in touch.">
+    <meta name="twitter:image" content="https://www.flourishwebstudio.com/images/flourish-share-studio.jpg">
+    <meta name="twitter:image:alt" content="Flourish Web Studio, websites for local businesses, beside a Grand Valley landscape.">
     <link rel="icon" type="image/webp" href="images/flourish-mark.webp">
 </head>
 <body>
+    <a href="#main-content" class="skip-link">Skip to content</a>
     <!-- SHARED FLOURISH WEB STUDIO NAV: mirrored in index.html, examples.html, services.html,
          and contact.html. Edit the link list in all four if it changes. This
          page’s active link alone gets aria-current="page"; #top is the footer target. -->
@@ -40,26 +61,26 @@
              style.css. The photo is decorative, so the headings stay real HTML. -->
         <div class="hero landscape-hero hero-home">
             <div class="hero-copy">
-                <p class="eyebrow">Grand Junction, Colorado</p>
-                <h1>Websites for Grand Junction businesses</h1>
-                <p>I design, build, and care for websites that help local customers find your business and know what to do next.</p>
+                <p class="eyebrow">Independent web designer · Colorado</p>
+                <h1>Websites for <em>Grand Junction</em> businesses</h1>
+                <p>I build and maintain sites that make it easy for customers to book a visit, request a quote, or call you.</p>
                 <div class="hero-actions">
-                    <a class="button-link" href="examples.html">Explore examples</a>
-                    <a class="hero-link" href="contact.html">Get in touch</a>
+                    <a class="button-link" href="#home-examples">See examples</a>
+                    <a class="hero-link" href="contact.html#project-inquiry">Start a project</a>
                 </div>
             </div>
         </div>
     </header>
 
     <!-- Main grows to fill spare screen height; keep it a direct child of body. -->
-    <main>
+    <main id="main-content">
         <!-- HOME EXAMPLE GALLERY. Same cards as examples.html; keep their names,
              destinations and summaries in sync. They are plain HTML and work without JS. -->
         <section class="examples-section" aria-labelledby="home-examples">
             <div class="example-intro">
                 <p class="example-label">Website concepts</p>
-                <h2 id="home-examples">See what your website could do.</h2>
-                <p>Three local-business examples, each built around a different customer need. Explore the pages and try the interactive demos.</p>
+                <h2 id="home-examples">Try a site for yourself.</h2>
+                <p>Book a sample appointment, request a roof estimate, or plan a garden. Each demo is interactive.</p>
             </div>
             <!-- ADD A CONCEPT: duplicate one complete article, then update both links,
                  the image path and alt text, the project label, title, and description.
@@ -70,7 +91,7 @@
                      the photo and a project-specific aria-label for each link. -->
                 <article class="example-card">
                     <a class="example-preview" href="examples/hedge/index.html" aria-label="Explore Hedge Company">
-                        <img src="examples/hedge/bullion.webp" alt="Gold and silver bullion arranged on dark stone" loading="lazy" decoding="async">
+                        <img src="examples/hedge/bullion.webp" alt="Gold and silver bullion arranged on dark stone" loading="eager" decoding="async">
                     </a>
                     <div class="example-copy">
                         <p class="example-label">Unofficial redesign · Precious metals</p>
