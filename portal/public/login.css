@@ -31,3 +31,9 @@
   #login-form { margin-top:.85rem; }
   #login-submit { min-height:50px; background:#111319; border-color:#111319; }
 }
+
+.login-divider { display:flex; align-items:center; gap: .8rem; color:var(--muted); margin:1.1rem 0; font-size:.8rem; }
+.login-divider::before, .login-divider::after { content:""; height:1px; background:var(--border); flex:1; }
+.google-sign-in { display:flex; align-items:center; justify-content:center; min-height:48px; padding:.65rem 1rem; border:1px solid #747775; border-radius:6px; color:#1f1f1f; background:#fff; font-weight:600; text-decoration:none; }
+.google-sign-in:hover { background:#f5f6f7; }
+.google-sign-in:focus-visible { outline:2px solid #1a73e8; outline-offset:3px; }

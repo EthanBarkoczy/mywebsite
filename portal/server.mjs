@@ -9,6 +9,7 @@ import { buildMailer, GmailSetupError } from "./mail.mjs";
 import { documentHtml } from "./documents.mjs";
 import { buildStripe } from "./stripe-invoicing.mjs";
 import { checklistTemplates } from "./checklists.mjs";
+import { googleOwnerAuth } from "./google-auth.mjs";
 
 const derive = promisify(scrypt);
 const DAY = 86400000;
@@ -113,11 +114,13 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   const clientOnly = env.PORTAL_SURFACE === "client";
   if (env.PORTAL_SURFACE && !["workspace","client"].includes(env.PORTAL_SURFACE))
     throw new Error("Unrecognized portal surface.");
+  const google = googleOwnerAuth(env,origin,fetcher);
   const clientOrigin = env.PORTAL_CLIENT_ORIGIN ? new URL(env.PORTAL_CLIENT_ORIGIN).origin : origin;
   const workspaceOnly = !clientOnly && clientOrigin !== origin;
   if (production && env.PORTAL_CLIENT_ORIGIN && !clientOrigin.startsWith("https://"))
     throw new Error("The customer origin must use HTTPS.");
-  if (clientOnly && (env.PORTAL_DEMO === "1" || env.OWNER_PASSWORD ||
+  if (clientOnly && (env.PORTAL_DEMO === "1" || env.OWNER_PASSWORD || env.OWNER_LOGIN_EMAIL ||
+      env.GOOGLE_LOGIN_CLIENT_ID || env.GOOGLE_LOGIN_CLIENT_SECRET ||
       env.STRIPE_INVOICE_KEY || env.STRIPE_INVOICE_WEBHOOK_SECRET || env.GMAIL_CONNECTOR ||
       env.GMAIL_REFRESH_TOKEN || env.RESEND_API_KEY || env.RESEND_WEBHOOK_SECRET))
     throw new Error("Client deployments cannot use owner bootstrap, payment, or mail credentials.");
@@ -158,6 +161,18 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       (await db.run("INSERT INTO users VALUES (?,?,?,'owner',NULL,?) ON CONFLICT DO NOTHING",randomUUID(),email(env.OWNER_EMAIL),
         env.OWNER_NAME || "Studio owner",await hashedPassword(password(env.OWNER_PASSWORD))));
     }
+    // Explicit production-only account migration. Preserve the owner ID, password,
+    // and sessions. Never overwrite a client account or create another owner.
+    if (production && !clientOnly && env.OWNER_LOGIN_EMAIL) {
+      const target = email(env.OWNER_LOGIN_EMAIL);
+      await transaction(async () => {
+        const current = await db.get("SELECT id,email FROM users WHERE role='owner'");
+        if (!current || current.email === target) return;
+        if (await db.get("SELECT id FROM users WHERE email=?",target))
+          throw new Error("The requested owner login email already belongs to another user.");
+        await db.run("UPDATE users SET email=? WHERE id=? AND role='owner'",target,current.id);
+      });
+    }
     if (production && !clientOnly && !(await db.get("SELECT id FROM users WHERE role='owner'"))) throw new Error("Set bootstrap owner credentials for the first start.");
 
     if (env.PORTAL_DEMO === "1") await seedDemo();
@@ -193,7 +208,9 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
   const roleAllowed = user => !!user && (!clientOnly || user.role === "client") &&
     (!workspaceOnly || user.role === "owner");
   function sessionCookie(res, value, age) {
-    res.setHeader("Set-Cookie",`${cookieName}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`);
+    const cookie = `${cookieName}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`;
+    const previous = res.getHeader("Set-Cookie");
+    res.setHeader("Set-Cookie",previous ? [...(Array.isArray(previous) ? previous : [previous]),cookie] : cookie);
   }
   function sessionToken(req) {
     return (req.headers.cookie || "").match(new RegExp("(?:^|;\\s*)" + cookieName + "=([A-Za-z0-9_-]{43})(?:;|$)"))?.[1];
@@ -798,6 +815,34 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
           return res.end(html);
         }
+        if (path === "/api/auth/google/start" || path === "/api/auth/google/callback") {
+          if (!google) fail(404,"Google sign-in is not configured.");
+          if (path.endsWith("/start")) {
+            if (await limited("google-login-start",120,60_000)) fail(429,"Too many attempts. Try again shortly.");
+            const attempt = google.start();
+            res.setHeader("Set-Cookie",attempt.cookie);
+            return redirect(res,attempt.url);
+          }
+          res.setHeader("Set-Cookie",google.clearCookie());
+          if (await limited("google-login-callback",120,60_000)) fail(429,"Too many attempts. Try again shortly.");
+          let address;
+          try { address = await google.complete(requestUrl,req.headers.cookie); }
+          catch { return redirect(res,"/login?google=failed"); }
+          if (!address) return redirect(res,"/login?google=failed");
+          const signedIn = await transaction(async () => {
+            const current = await db.get("SELECT * FROM users WHERE role='owner' AND email=?",address);
+            if (!roleAllowed(current) || current.role !== "owner") return false;
+            await startSession(req,res,current);
+            return true;
+          });
+          return redirect(res,signedIn ? "/owner" : "/login?google=failed");
+        }
+        if (path === "/login" && google) {
+          const html = asset("login.html").toString("utf8").replace("<!-- Google sign-in: owner deployment only. -->",
+            '<div class="login-divider"><span>or</span></div><a class="google-sign-in" href="/api/auth/google/start">Sign in with Google</a>');
+          res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
+          return res.end(html);
+        }
         if (path === "/login" || path === "/activate") return serve(res,"login.html");
         if (path === "/owner" || path === "/client")
           return !user ? redirect(res,"/login") : path !== "/" + user.role ? redirect(res,"/" + user.role) : serve(res,user.role + ".html");
@@ -870,7 +915,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         if (!await correctPassword(pw,roleAllowed(candidate) ? candidate.password : null)) fail(401,"Email or password is incorrect, or access is paused.");
         const session = await transaction(async () => {
           const current = await db.get("SELECT * FROM users WHERE id=?",candidate.id);
-          if (!roleAllowed(current) || current.password !== candidate.password ||
+          if (!roleAllowed(current) || current.email !== address || current.password !== candidate.password ||
               (current.role === "client" && (await get("clients",current.clientId))?.status !== "active"))
             fail(401,"Email or password is incorrect, or access is paused.");
           await db.run("DELETE FROM limits WHERE key=?",loginScope+"login:"+hash(address));

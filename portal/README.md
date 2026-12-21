@@ -228,3 +228,25 @@ after returning the money. It records the date, amount, and reference without
 transferring funds, sending email, or rewriting the original receipt.
 
 Before onboarding a real client, see the [first-client rehearsal and launch checklist](FIRST-CLIENT-CHECKLIST.md).
+
+### Owner email changes and Google sign-in
+
+On the production owner workspace only, set `OWNER_LOGIN_EMAIL` to the
+new owner email. This explicitly migrates the existing owner row on startup,
+preserving the account ID, password, and active sessions. It refuses a
+collision with an existing user. Keep `OWNER_EMAIL` in sync for bootstrap.
+Remove the migration variable after confirming the new email if desired.
+
+To enable Google sign-in, create a dedicated Google OAuth web client with
+the exact workspace callback
+`https://workspace.flourishwebstudio.com/api/auth/google/callback`.
+Use the owner Gmail address as a test user if the Google consent app is in
+testing. Set `GOOGLE_LOGIN_CLIENT_ID` and the sensitive
+`GOOGLE_LOGIN_CLIENT_SECRET` in the owner workspace Production environment
+only. Keep all secrets out of the repository. The button is shown only when
+both credentials and an owner Gmail are configured. The flow requests
+openid and email only, uses a signed short-lived state cookie and PKCE,
+and admits only the verified Gmail that matches the existing owner record.
+No Google account can create an owner or client account through this flow.
+Password sign-in remains available. Do not set these variables on the client
+project or reuse the Gmail sending authorization.

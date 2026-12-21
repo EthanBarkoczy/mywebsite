@@ -18,6 +18,11 @@ function showError(message) {
   error.hidden = false;
 }
 
+if (!activating && params.get('google') === 'failed') {
+  showError('Google sign-in could not be completed. Select your Flourish Web Studio Google account or sign in with your password.');
+  history.replaceState(null, '', '/login');
+}
+
 if (activating) {
   document.title = 'Set up your account | Flourish Web Studio';
   document.querySelector('#login-heading').textContent = 'Set your password.';
