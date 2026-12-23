@@ -119,6 +119,42 @@ test("first-client rehearsal across protected workspace and branded client porta
     assert.equal((await c("/client",null,first.cookie)).status,200);
     assert.equal((await c("/api/action",{action:"checkStripe"},first.cookie)).status,403);
 
+    const extraTicket=(await c("/api/action",{action:"newTicket",subject:"Optional page",body:"Can we add it?"},first.cookie)).data.ticket;
+    const terms=(await action("quoteExtraWork",{id:extraTicket.id,description:"Optional page",feeCents:3000})).data.quote;
+    assert.ok(terms.id);
+    assert.deepEqual((await limited.query("SELECT data FROM public.records WHERE id=$1",[terms.id])).rows,[]);
+    assert.equal((await c("/api/action",{action:"draftExtraInvoice",id:extraTicket.id,version:terms.version},first.cookie)).status,403);
+    assert.equal((await c("/api/data",null,first.cookie)).data.extraWork,undefined);
+
+    const noticeOn=new Date(Date.now()-86400000).toISOString().slice(0,10);
+    const paidThrough=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
+    const notice={id:first.id,noticeOn,paidThrough};
+    assert.equal((await c("/api/action",{action:"recordCareNotice",...notice},first.cookie)).status,403);
+    assert.equal((await action("recordCareNotice",{...notice,paidThrough:"2020-01-01"})).status,400);
+    const recorded=await action("recordCareNotice",notice);
+    assert.equal(recorded.status,200);
+    const closeout=recorded.data.closeout;
+    assert.equal(closeout.renewal,undefined);
+    assert.equal((await action("recordCareNotice",notice)).data.closeout.id,closeout.id);
+    assert.deepEqual((await limited.query("SELECT data FROM public.records WHERE id=$1",[closeout.id])).rows,[]);
+    assert.equal((await action("confirmCareRenewal",{id:first.id,revision:"stale",method:"manualDisabled",reference:"sample"})).status,409);
+    const closeoutFields={id:first.id,revision:closeout.revision};
+    assert.equal((await action("confirmCareRenewal",{...closeoutFields,method:"providerScheduled",reference:"sample-confirmation"})).status,200);
+    assert.equal((await action("recordCareNotice",{...notice,paidThrough:"2099-01-01"})).status,409);
+    const handoff=await action("createCareHandoff",closeoutFields);
+    assert.equal(handoff.data.task.due,paidThrough);
+    assert.equal((await action("createCareHandoff",closeoutFields)).data.task.id,handoff.data.task.id);
+    assert.equal((await action("saveTask",{id:handoff.data.task.id,clientId:second.id,title:"Move task",status:"todo"})).status,409);
+    for (const customerAccount of [first,second]) {
+      const workspace=(await c("/api/data",null,customerAccount.cookie)).data;
+      assert.equal(workspace.careCloseouts,undefined);
+      assert.deepEqual(workspace.tasks,[]);
+      assert.equal(workspace.clients[0].status,"active");
+    }
+    assert.equal((await c("/api/auth/login",auth(first.email))).status,200);
+    assert.equal(invoiceCreations,0);
+    assert.equal(messages.length,0);
+
     const draft=await action("draftInvoice",{clientId:first.id,lines:[{description:"Site care",quantity:1,unitCents:2500}]});
     const invoice=draft.data.document.id;
     assert.equal((await c("/document/"+invoice,null,first.cookie)).status,404);
@@ -136,7 +172,7 @@ test("first-client rehearsal across protected workspace and branded client porta
     assert.ok(body.includes(payUrl));
     assert.ok(!body.includes(ownerOrigin));
     assert.equal((await c("/document/"+invoice)).location,"/login?next="+encodeURIComponent("/document/"+invoice));
-    assert.match((await c("/document/"+invoice,null,first.cookie)).data,/Pay securely on Stripe/);
+    assert.match((await c("/document/"+invoice,null,first.cookie)).data,/Review this invoice on Stripe/);
     assert.equal((await c("/document/"+invoice,null,second.cookie)).status,404);
     const edit=await limited.query("UPDATE public.records SET data=data WHERE id=$1",[invoice]);
     assert.equal(edit.rowCount,0,"client database role cannot modify a published invoice");
@@ -222,7 +258,7 @@ test("first-client rehearsal across protected workspace and branded client porta
     assert.equal(receipt.status,"draft");
     const paidView=await c("/document/"+invoice,null,first.cookie);
     assert.equal(paidView.status,200);
-    assert.doesNotMatch(paidView.data,/Pay securely on Stripe/);
+    assert.doesNotMatch(paidView.data,/Review this invoice on Stripe/);
     assert.equal((await c("/document/"+receipt.id,null,first.cookie)).status,404);
     assert.equal((await action("publishReceipt",{id:receipt.id})).status,200);
     assert.match((await c("/document/"+receipt.id,null,first.cookie)).data,/Receipt/);
@@ -237,6 +273,66 @@ test("first-client rehearsal across protected workspace and branded client porta
     assert.equal(messages.length,1);
   } finally {
     for (const s of [owner,customer]) if(s) await new Promise(resolve=>s.close(resolve));
+    await db.close();
+  }
+});
+
+test("owner records a signed agreement and prepares one private linked deposit",async()=>{
+  const db=disposablePostgres();
+  const servers=[];
+  const denyNetwork=()=>assert.fail("Agreement workflow must not contact any provider.");
+  const open=async(env,pool)=>{
+    const s=await makePortal(env,denyNetwork,{pool});
+    servers.push(s);
+    return start(s);
+  };
+  try {
+    const o=await open({PORTAL_ORIGIN:ownerOrigin,PORTAL_CLIENT_ORIGIN:origin,OWNER_EMAIL:ownerEmail,
+      OWNER_PASSWORD:password,MAIL_TRANSPORT:"disabled"},db.pool);
+    await db.exec(readFileSync(new URL("../db-admin/limited-client-role.sql",import.meta.url),"utf8"));
+    const limited=restrictedPool(db.pool);
+    const c=await open({PORTAL_ORIGIN:origin,PORTAL_SURFACE:"client",PORTAL_REQUIRE_CLIENT_DB_ROLE:"1"},limited);
+    const session=await o("/api/auth/login",auth(ownerEmail));
+    assert.equal(session.status,200);
+    const act=(action,fields)=>o("/api/action",{action,...fields},session.cookie);
+    const add=await act("saveClient",{name:"Agreement fixture",email:"agreement@example.test",status:"active",createInvite:true});
+    const token=new URLSearchParams(new URL(add.data.url).hash.slice(1)).get("token");
+    const signup=await c("/api/auth/activate",{token,password});
+    assert.equal(signup.status,200);
+    const record={id:add.data.client.id,version:"Website v1",signedOn:"2026-01-01",reference:"signed-fixture.pdf",depositCents:10925};
+    assert.equal((await c("/api/action",{action:"recordAgreement",...record},signup.cookie)).status,403);
+    assert.equal((await act("recordAgreement",{...record,reference:"https://example.test/private"})).status,400);
+    const noDeposit=await act("recordAgreement",{...record,version:"Care plan v1",depositCents:0});
+    assert.equal(noDeposit.status,200);
+    assert.equal((await act("draftAgreementDeposit",{id:noDeposit.data.agreement.id,due:"2099-01-01"})).status,409);
+    const saved=await act("recordAgreement",record);
+    assert.equal(saved.status,200);
+    const agreement=saved.data.agreement;
+    assert.equal((await act("recordAgreement",record)).data.agreement.id,agreement.id);
+    assert.equal((await act("recordAgreement",{...record,depositCents:12925})).status,409);
+    assert.deepEqual((await limited.query("SELECT data FROM public.records WHERE id=$1",[agreement.id])).rows,[]);
+    assert.equal((await act("draftAgreementDeposit",{id:agreement.id,due:"2026-01-01"})).status,400);
+    const prepare=()=>act("draftAgreementDeposit",{id:agreement.id,due:"2099-01-01"});
+    const results=await Promise.all([prepare(),prepare()]);
+    assert.ok(results.every(r=>r.status===200));
+    assert.equal(results.filter(r=>r.data.created).length,1);
+    const draft=results[0].data.document;
+    assert.equal(results[1].data.document.id,draft.id);
+    assert.equal(draft.totalCents,record.depositCents);
+    assert.equal(draft.status,"draft");
+    assert.equal((await c("/document/"+draft.id,null,signup.cookie)).status,404);
+    assert.equal((await act("draftInvoice",{id:draft.id,clientId:record.id,lines:[{description:"Changed",quantity:1,unitCents:100}]})).status,409);
+    assert.equal((await act("draftInvoice",{id:draft.id,clientId:record.id,lines:[{description:"Wrong purpose",quantity:1,unitCents:record.depositCents}]})).status,409);
+    assert.equal((await act("draftInvoice",{id:draft.id,clientId:record.id,due:"2099-01-02",lines:draft.lines})).status,200);
+    assert.equal((await act("publishInvoice",{id:draft.id})).status,200);
+    const visible=(await c("/api/data",null,signup.cookie)).data;
+    assert.equal(visible.documents[0].number,draft.number);
+    assert.doesNotMatch(JSON.stringify(visible),/signed-fixture|agreementId|Website v1/);
+    const replaced=await act("replaceInvoice",{id:draft.id});
+    assert.equal(replaced.status,200);
+    assert.equal((await prepare()).data.document.id,replaced.data.replacement.id,"return the replacement, not a third invoice");
+  } finally {
+    for (const server of servers.reverse()) await new Promise(resolve=>server.close(resolve));
     await db.close();
   }
 });

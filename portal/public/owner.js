@@ -11,7 +11,7 @@ const labels = {overview:'Today', inbox:'Inbox', clients:'Clients', work:'Websit
 const pretty = {
   todo:'To do', doing:'In progress', done:'Done', open:'Open', waiting:'Waiting on client', inProgress:'In progress', review:'Ready for review', published:'Published', approved:'Approved', changes:'Changes requested',
   closed:'Closed', active:'Active', paused:'Paused', requested:'Requested',
-  confirmed:'Confirmed', declined:'Declined', draft:'Draft', sent:'Sent',
+  confirmed:'Confirmed', declined:'Declined', canceled:'Canceled', draft:'Draft', sent:'Sent',
   paid:'Paid', ready:'Ready', issued:'Issued', received:'Received', portal:'Client portal',
   email:'Email', invoice:'Invoice', receipt:'Receipt', queued:'Queued',
 };
@@ -105,7 +105,7 @@ function linkedTicketLink(task) {
 async function load() {
   const response = await api('/api/data');
   // The records are lists, but provider availability switches are booleans.
-  for (const key of ['clients','tickets','messages','tasks','appointments','documents','careReports'])
+  for (const key of ['clients','tickets','messages','tasks','appointments','documents','careReports','extraWork','agreements','careCloseouts'])
     state.data[key] = getArray(response[key]);
   state.data.mailMode = typeof response.mailMode === 'string' ? response.mailMode : '';
   state.data.stripeDashboardAccount = /^acct_[a-z0-9]+$/i.test(response.stripeDashboardAccount || '') ? response.stripeDashboardAccount : '';
@@ -139,6 +139,12 @@ function requestNextStep(ticket, linked) {
   const decision = reviewResult(ticket)?.reviewDecision;
   if (ticket.status === 'published') return {label:'Change delivered', text:'The client can see the live page and completion summary.'};
   if (ticket.status === 'closed') return {label:'Request closed'};
+  if (ticket.manualInquiry) {
+    const waiting = ticket.status === 'waiting';
+    return {label:waiting ? 'Waiting for a reply' : 'Follow up in the original email thread',
+      text:ticket.nextStep || (waiting ? 'If a reply arrives, update this record manually.' : 'Review the request below and reply in your mailbox. This record does not sync with it.'),
+      command:'editInquiryNextStep',action:'Edit next action'};
+  }
   if (ticket.status === 'waiting') return {label:'Waiting on client', text:'Their reply will bring this back into your queue.'};
   if (ticket.status === 'review') {
     if (decision === 'approved') return {label:'Publish the approved change', text:'Deploy the approved version, then share the live page.', command:'publishChange'};
@@ -167,10 +173,10 @@ function overview() {
     const next = requestNextStep(ticket,linked);
     const latest = latestPublicReply.get(ticket.id);
     const needsReply = latest?.authorRole === 'client' || (ticket.status === 'open' && latest?.authorRole !== 'owner');
-    const item = {title:ticket.subject, detail:cname(ticket.clientId), action:next.label, href:ticketHref(ticket.id)};
+    const item = {title:ticket.subject, detail:ticket.manualInquiry ? (ticket.nextStep || 'Manually logged inquiry') : cname(ticket.clientId), action:next.label, href:ticketHref(ticket.id)};
     if (ticket.status === 'waiting' || (ticket.status === 'review' && !reviewResult(ticket))) waiting.push(item);
-    else if (ticket.status === 'review' || needsReply || (ticket.status === 'inProgress' && linked?.status === 'done'))
-      ready.push({...item, action:needsReply && ticket.status !== 'review' ? 'Read and reply' : next.label});
+    else if (ticket.manualInquiry || ticket.status === 'review' || needsReply || (ticket.status === 'inProgress' && linked?.status === 'done'))
+      ready.push({...item, action:needsReply && !ticket.manualInquiry && ticket.status !== 'review' ? 'Read and reply' : next.label});
   }
   const byDue = (a,b) => (a.due || '9999').localeCompare(b.due || '9999');
   const remaining = tasks.filter(task=>task.status !== 'done').sort(byDue);
@@ -195,7 +201,7 @@ function overview() {
       <section class="guided-focus panel">
         <p class="eyebrow">${items.length ? 'Start here' : first ? 'Up next' : 'Get started'}</p>
         <h2>${first ? html(first.title) : clients.length ? 'Your queue is clear' : 'Add your first client'}</h2>
-        <p>${first ? html(first.detail) : clients.length ? 'New requests and overdue work will appear here.' : 'Create a client record to start tracking their site and set up portal access.'}</p>
+        <p>${first ? html(first.detail) : clients.length ? 'New requests and overdue work will appear here.' : 'Once a prospect becomes a client, add their record here. Creating it does not give them a login.'}</p>
         ${first ? `<a class="button" href="${html(first.href)}">${html(first.action)}</a>` :
           clients.length ? '<a class="button" href="#clients">View clients</a>' : actionButton('newClient','Add client','','')}
       </section>
@@ -216,7 +222,43 @@ function inbox() {
   const filters = `<div class="filter-bar"><label>Filter requests<select id="inbox-filter">${[['active','Active'],['all','All requests'],...ticketStatuses.map(status => [status,label(status)])].map(([x,v])=>option(x,v,state.inboxFilter)).join('')}</select></label></div>`;
   const items = list.length ? `<ul class="list">${list.map(t=>`<li><button class="row ticket-pick" data-command="selectTicket" data-id="${html(t.id)}" aria-pressed="${String(t.id) === String(state.ticketId)}"><div class="row-main"><strong>${html(t.subject)}</strong><span class="meta">${html([client(t.clientId)?.name || t.from || 'Unassigned',label(t.source)].filter(Boolean).join(' · '))}</span></div>${pill(t.status)}</button></li>`).join('')}</ul>` : empty('No requests here','Try a different filter or wait for a new message.');
   const connect = state.data.gmailConnectAvailable ? actionButton('connectGmail','Connect or check Gmail sending') : '';
-  return head('Inbox','Questions from the client portal and email belong in one queue.',connect) + mail + `<div class="inbox-grid"><section class="panel" aria-label="Ticket queue">${filters}${items}</section><section id="ticket-detail" class="panel ticket-content" aria-label="Selected ticket">${ticketDetail(found)}</section></div>`;
+  return head('Inbox','Review client requests or log an inquiry from your mailbox.',
+    `<div class="actions">${actionButton('logInquiry','Log website inquiry','','')}${connect}</div>`) + mail + `<div class="inbox-grid"><section class="panel" aria-label="Ticket queue">${filters}${items}</section><section id="ticket-detail" class="panel ticket-content" aria-label="Selected ticket">${ticketDetail(found)}</section></div>`;
+}
+// This is an owner record of an approval received elsewhere, not an approval
+// request. It is never included in the client preview or conversation.
+function extraWorkCard(ticket) {
+  if (ticket.source !== 'portal' || !ticket.clientId) return '';
+  const quote = state.data.extraWork.find(q=>q.ticketId===ticket.id);
+  const active = client(ticket.clientId)?.status === 'active';
+  if (!quote && (!active || !isActiveTicket(ticket))) return '';
+  const invoice = quote && state.data.documents.find(d=>d.extraWorkId===quote.id && !d.replacementId);
+  const controls = invoice
+    ? `<a class="button secondary small" href="/document/${encodeURIComponent(invoice.id)}">View ${html(invoice.number)} (${html(label(invoice.status))})</a>`
+    : !active ? ''
+    : !quote ? actionButton('quoteExtraWork','Add an extra-work quote',ticket.id)
+    : quote.approvedOn ? actionButton('draftExtraInvoice','Prepare invoice draft',ticket.id)
+    : (isActiveTicket(ticket) ? actionButton('quoteExtraWork','Revise quote',ticket.id) : '')+
+      actionButton('recordExtraApproval','Record written fee approval',ticket.id);
+  return `<div class="linked-work">
+    <h3>Extra work <span class="meta">· Owner only</span></h3>
+    ${quote ? `<p><strong>${money(quote.feeCents)}</strong> · ${html(quote.description)}</p>
+      ${quote.approvedOn ? `<p class="meta">Written fee approval recorded ${html(fmtDate(quote.approvedOn))} · ${html(quote.reference)}</p>`
+          : '<p class="meta">Waiting for written fee approval. A design preview approval does not approve this fee.</p>'}`
+      : '<p class="meta">Record the price and scope here for work outside the client’s plan. Nothing is sent to the client.</p>'}
+    <div class="actions">${controls}</div>
+  </div>`;
+}
+function inquiryHandoff(t) {
+  if (!t.manualInquiry) return '';
+  const assigned=client(t.clientId);
+  const existing=state.data.clients.find(c=>c.email===t.from);
+  const content=assigned
+    ? `<p class="meta">This inquiry and its notes stay private.</p><a href="${clientHref(assigned.id)}">Open ${html(assigned.name)}’s client workspace</a>`
+    : existing
+      ? `<p class="meta">This address already belongs to ${html(existing.name)}. Use “Organize under a client” in Request details and actions to link it without creating a duplicate.</p>`
+      : `<p class="meta">Once they become a client, start a record using this sender’s email. It won’t create a login or send anything.</p>${actionButton('clientFromInquiry','Add client from inquiry',t.id)}`;
+  return `<div class="linked-work"><h3>Client record</h3>${content}</div>`;
 }
 function ticketDetail(t) {
   if (!t) return empty('No ticket selected','Select a request to read the conversation.');
@@ -225,16 +267,17 @@ function ticketDetail(t) {
   const linked = t.clientId && state.data.tasks.find(task=>task.sourceTicketId===t.id && task.clientId===t.clientId);
   const decision = reviewResult(t);
   const next = requestNextStep(t,linked);
-  const statusOptions = emailTicket ? ticketStatuses : ticketStatuses.filter(status =>
+  const statusOptions = t.manualInquiry ? ['open','inProgress','waiting','closed'] : emailTicket ? ticketStatuses : ticketStatuses.filter(status =>
     !['review','published'].includes(status) || status === t.status);
   const created = t.createdAt ? fmtDate(t.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
-  return `<div class="panel-heading"><h2>${html(t.subject)}</h2>${pill(t.status)}</div><p class="meta">${html([label(t.source), t.from || client(t.clientId)?.name,created].filter(Boolean).join(' · '))}</p>
+  return `<div class="panel-heading"><h2>${html(t.subject)}</h2>${pill(t.status)}</div><p class="meta">${html([t.manualInquiry ? 'Manually logged · Owner only' : label(t.source), t.from || client(t.clientId)?.name,created].filter(Boolean).join(' · '))}</p>
   <div class="request-guide">
     <div><strong>${html(next.label)}</strong>${next.text ? `<p class="meta">${html(next.text)}</p>` : ''}</div>
     ${next.command ? actionButton(next.command,next.action || next.label,t.id,'') : next.href ?
       (next.href === '#request-reply' ? actionButton('focusReply',next.action,t.id,'') : `<a class="button" href="${html(next.href)}">${html(next.action)}</a>`) : ''}
   </div>
-  <details class="request-tools"><summary>Request details and actions</summary>
+  ${inquiryHandoff(t)}
+  <details class="request-tools"${state.data.extraWork.some(q=>q.ticketId===t.id) ? ' open' : ''}><summary>Request details and actions</summary>
   <div class="actions"><label>Request status<select id="ticket-status" data-id="${html(t.id)}">${options(statusOptions,t.status)}</select></label>${emailTicket ? `<label>Organize under a client<select id="ticket-client" data-id="${html(t.id)}">${clientsOptions(t.clientId,'Unassigned')}</select></label>` : ''}</div>
   ${t.category || t.page || t.requestedBy ? `<p class="meta">${html([requestCategories[t.category],t.page,t.requestedBy && 'Requested by '+fmtDate(t.requestedBy)].filter(Boolean).join(' · '))}</p>` : ''}
   ${!emailTicket ? `<div class="linked-work">
@@ -248,6 +291,7 @@ function ticketDetail(t) {
       ${!t.review || decision?.reviewDecision === 'approved' ? actionButton('publishChange','Record publication',t.id) : ''}
       </div>` : ''}
     </div>` : ''}
+  ${extraWorkCard(t)}
   <div class="linked-work">
     <span class="eyebrow">Private website work</span>
     ${linked ? `<div class="actions"><strong>${html(linked.title)}</strong>${pill(linked.status)} <a href="${clientHref(t.clientId)}">Open checklist</a></div>`
@@ -257,8 +301,9 @@ function ticketDetail(t) {
   </details>
   <div class="conversation"><article class="message"><h3>Original request</h3>${paragraph(t.body)}</article>${thread.map(m=>`<article class="message ${m.internal ? 'internal' : ''}"><h3>${html(m.deliveryKey ? 'Email reply' : m.internal ? 'Internal note' : m.preview ? 'Preview version '+m.preview.version : m.reviewDecision ? (m.reviewDecision==='approved'?'Approved version ':'Changes requested for version ')+m.reviewVersion+' by '+m.author : label(m.author))}</h3><span class="meta">${html(fmtDate(m.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</span>${paragraph(m.body)}</article>`).join('')}</div>
   <form id="reply-form" class="compose" data-id="${html(t.id)}">
-    <label>Message<textarea name="body" required maxlength="6000" placeholder="Write a reply or leave an internal note"></textarea></label>
-    <div class="actions">${emailTicket
+    <label>${t.manualInquiry ? 'Private note' : 'Message'}<textarea name="body" required maxlength="6000" placeholder="${t.manualInquiry ? 'Record a decision or the result of a reply' : 'Write a reply or leave an internal note'}"></textarea></label>
+    <div class="actions">${t.manualInquiry
+       ? '<button class="button secondary" type="submit" name="intent" value="internal">Add private note</button>' : emailTicket
        ? `<button class="button" type="submit" name="intent" value="email">Email original sender</button><button class="button secondary" type="submit" name="intent" value="internal">Add private note</button>`
        : `<button class="button" type="submit" name="intent" value="portal">Reply to client</button><button class="button secondary" type="submit" name="intent" value="internal">Add private note</button>`}</div>
     <p class="error" data-form-error role="alert" hidden></p>
@@ -269,18 +314,167 @@ function clients() {
   return head('Clients','Keep care plans, website details, and account access in one place.',actionButton('newClient','Add client','',''))+
     `<div class="panel"><div class="filter-bar"><label class="visually-hidden" for="client-filter">Search clients</label><input id="client-filter" type="search" value="${html(state.clientFilter)}" placeholder="Search name, email, website, or plan"></div><div id="clients-results">${clientTable(list)}</div></div>`;
 }
+// Client record status manages work; portal access tracks password setup separately.
+function accessInfo(c) {
+  const access=c.portalAccess || {};
+  const stale=(access.signIn==='pending' || access.signIn==='ready') && access.expiresAt && Date.parse(access.expiresAt)<=Date.now();
+  const state=c.status==='paused' ? 'paused' : stale && access.signIn==='pending' ? 'expired' : access.signIn || 'notSetup';
+  const expires=stale ? null : access.expiresAt;
+  return {
+    paused:{state,label:'Sign-in paused',detail:'Clients can’t sign in while the client record is paused. Resume the record to restore access or create a link.'},
+    ready:{state,label:'Can sign in',detail:expires ? 'Their sign-in still works. A password reset link is also open until '+fmtDate(expires,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Denver'})+' Mountain Time.' : 'Password setup is complete. Only create a reset link if the client needs one.',action:expires?'Replace password reset link':'Create password reset link'},
+    pending:{state,label:'Waiting for password setup',detail:'Link expires '+fmtDate(expires,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Denver'})+' Mountain Time. The portal does not email it for you.',action:'Replace sign-in link'},
+    expired:{state,label:'Sign-in link expired',detail:'The client hasn’t finished setup. Create a new link if they still need access.',action:'Create new sign-in link'},
+    notSetup:{state,label:'No sign-in set up',detail:'This client record is private. Create a link when you’re ready to let them set a password.',action:'Create sign-in link'},
+  }[state];
+}
 function clientTable(list) {
   if (!list.length) return empty('No matching clients',state.data.clients.length ? 'Try a different search.' : 'Add your first client to track their website and give them portal access.');
-  return table(['Client','Website','Care plan','Status','Actions'],list.map(c=>[
+  return table(['Client','Website','Care plan','Client status','Portal access','Actions'],list.map(c=>[
     `<a class="client-name" href="${clientHref(c.id)}">${html(c.name)}</a><span class="meta">${html(c.email)}</span>`,
-    html(c.website || 'Not set'),html(c.plan || 'Not set'),pill(c.status),
+    html(c.website || 'Not set'),html(c.plan || 'Not set'),pill(c.status),html(accessInfo(c).label),
     `<div class="tools"><a class="button secondary small" href="${clientHref(c.id)}">Open checklist</a></div>`]));
 }
 const templates = [['','No starter checklist'],['launch','Website launch'],['care','Ongoing website care'],['both','Launch + ongoing care']];
 function templateOptions(allowNone = true) {
   return templates.filter(([key])=>allowNone || key).map(([key,name])=>option(key,name,'')).join('');
 }
+// The signed file stays outside the portal. Reuse the linked invoice lookup
+// for the detailed history and the next-step guidance above it.
+function currentDeposit(c,a) {
+  return state.data.documents.find(d=>d.kind==='invoice' && d.clientId===c.id && d.agreementId===a.id && !d.replacementId);
+}
+function kickoffNext(c,agreements,tasks) {
+  const hold = (title,text) => ({title,text});
+  if (c.status==='paused') return hold('Client is paused','Review the client record before moving the project forward.');
+  if (!agreements.length) return hold('Record the signed agreement','Use the signed version from outside Flourish. A draft or verbal agreement does not count.');
+  // Amounts and signed dates do not tell us which agreement governs this
+  // work. Do not silently treat a newer care agreement as replacing a build.
+  if (agreements.length>1) return hold('Check which agreement applies','Review the signed versions and linked deposits below before starting work.');
+  const a=agreements[0];
+  const doc=currentDeposit(c,a);
+  const billing = (title,text) => ({title,text,control:`<a class="button secondary small" href="#billing/${encodeURIComponent(doc.id)}">Review invoice</a>`});
+  if (a.depositCents) {
+    if (!doc) return {...hold('Prepare the agreed deposit draft','Nothing has been invoiced yet.'),control:actionButton('draftAgreementDeposit','Prepare deposit draft',a.id)};
+    if (doc.deliveryHold || doc.voidRequest || doc.refundedCents || doc.totalCents!==a.depositCents || doc.status==='void')
+      return billing('Review the deposit before kickoff','The invoice may be paused, canceled, refunded, or different from the agreed amount. Confirm what applies before starting.');
+    if (doc.status==='draft') return billing('Review the unsent deposit draft','The deposit is still a draft. Review and issue it when ready.');
+    if (doc.status==='sent') return billing('Wait for the deposit','The invoice has been issued, but payment is not recorded.');
+    if (doc.status!=='paid') return billing('Check the deposit status','Confirm that the agreed payment is recorded before starting.');
+  }
+  const reason=a.depositCents?'The agreed deposit is recorded as paid.':'The signed agreement does not require a deposit.';
+  return {title:'Review the website checklist',text:reason+' '+(tasks.length?'Confirm the first task and who is responsible.':'Add a starter checklist or your first task.'),
+    control:actionButton('focusChecklist','Open website checklist',c.id)};
+}
+function agreementSection(c,tasks) {
+  const agreements = sortedNewest(state.data.agreements.filter(a=>a.clientId===c.id));
+  const next=kickoffNext(c,agreements,tasks);
+  const items = agreements.map(a => {
+    const doc=currentDeposit(c,a);
+    const status = !a.depositCents ? 'No deposit required' :
+      !doc ? 'Deposit draft not created' :
+      doc.status==='paid' && doc.refundedCents ? (doc.refundedCents>=doc.totalCents ? 'Deposit refunded' : 'Deposit partially refunded') :
+      ({draft:'Draft, not sent',sent:'Awaiting payment',paid:'Deposit paid',void:'Deposit invoice canceled'})[doc.status] || label(doc.status);
+    const control = doc ? `<a class="button secondary small" href="#billing/${encodeURIComponent(doc.id)}">Open ${html(doc.number)}</a>` :
+      a.depositCents && c.status==='active' && !(agreements.length===1 && next.control) ? actionButton('draftAgreementDeposit','Prepare deposit draft',a.id) : '';
+    return `<li class="row"><div class="row-main"><strong>${html(a.version)}</strong>
+      <span class="meta">Signed ${html(fmtDate(a.signedOn))}${a.depositCents ? ' · Deposit '+money(a.depositCents) : ''}</span>
+      <span class="meta">${html(status)}</span>
+      <span class="meta">Private reference: ${html(a.reference)}</span></div>${control}</li>`;
+  });
+  const guide=`<div class="request-guide" role="group" aria-label="Kickoff next step">
+    <div><span class="eyebrow">Kickoff next step</span><h3>${html(next.title)}</h3><p class="meta">${html(next.text)}</p></div>${next.control||''}</div>`;
+  return section('Agreements & deposits',guide+(items.length ? '<ul class="list">'+items.join('')+'</ul>' :
+    '<p>Agreements, deposits, and website work are tracked separately. Nothing starts automatically.</p>'),
+    c.status==='active' ? actionButton('recordAgreement','Record signed agreement',c.id) : '');
+}
+const renewalMethod = {
+  providerScheduled:'Billing provider confirmed end of renewal',
+  manualDisabled:'Manual renewal stopped',
+  noRecurringBilling:'No recurring billing to stop',
+};
+const careCloseout = id => state.data.careCloseouts.find(x=>x.clientId===id);
+// A closeout guide reflects the notice, the independently verified renewal,
+// and the linked private handoff. It never changes billing or access.
+function closeoutNext(c,x,task,pending,today=localStudioDate()) {
+  const withinPeriod=x.paidThrough>=today;
+  const access=actionButton('focusPortalAccess','Review portal access',c.id);
+  const next=(step,title,text,control='')=>({step,title,text,control});
+  if (withinPeriod && c.status==='paused')
+    return next('access','Review access during paid care','The client record is paused even though the paid service period has not ended. Check the agreed access before resuming or changing anything.',access);
+  if (!x.renewal)
+    return next('renewal','Verify that renewal will stop','Check your billing records separately, then record what you verified.',
+      actionButton('confirmCareRenewal','Record renewal check',c.id));
+  if (!task)
+    return next('prepare','Prepare the website handoff','Add a private task to prepare the website export and confirm the access the client should retain.',
+      actionButton('createCareHandoff','Add handoff to checklist',c.id));
+  if (task.status!=='done')
+    return next('task','Complete the handoff task','Open the exact task to finish preparation. Confirm the actual transfer with the client separately.',
+      actionButton('focusChecklistTask','Find handoff task',task.id));
+  if (withinPeriod)
+    return next('wait','Continue care through '+fmtDate(x.paidThrough),'Handoff preparation is marked complete, but the paid service period has not ended. Keep agreed services and access in place.');
+  if (pending.length)
+    return next('billing','Review remaining billing documents','The paid service period has ended. Review outstanding invoices, private drafts or unresolved sends before deciding on portal access. The client may still need their records.',
+      `<a class="button secondary small" href="#billing/${encodeURIComponent(pending[0].id)}">Review ${html(pending[0].number)}</a>`);
+  if (c.status==='paused')
+    return next('access','Portal access is paused','The paid service period has ended and handoff preparation is marked complete. Confirm the client received their website and billing records. Review access if they still need their records.',access);
+  return next('access','Review final portal access','The paid service period has ended and handoff preparation is marked complete. Confirm the client received their website and billing records before deciding whether to pause sign-in. Nothing changes automatically.',access);
+}
+function careCloseoutSection(c) {
+  const x = careCloseout(c.id);
+  if (!x && (!c.plan || c.status!=='active')) return '';
+  if (!x) return section('Care plan closeout',
+    '<p>When a client gives notice, record the date their paid service ends. Nothing is canceled automatically.</p>',
+    actionButton('recordCareNotice','Record cancellation notice',c.id));
+  const task = state.data.tasks.find(t=>t.clientId===c.id && t.sourceCareCloseoutId===x.id);
+  const pending = sortedNewest(state.data.documents.filter(d=>d.clientId===c.id &&
+    (d.deliveryHold || d.voidRequest || d.status==='draft' || (d.kind==='invoice' && d.status==='sent'))));
+  const next = closeoutNext(c,x,task,pending);
+  const withinPeriod = x.paidThrough >= localStudioDate();
+  const paidPeriod = withinPeriod
+    ? 'The final paid day is included in the service period.'
+    : 'The paid-through date has passed. Billing and access have not been changed by this record.';
+  return section('Care plan closeout',`
+    <div class="request-guide" role="group" aria-label="Care closeout next step">
+      <div><span class="eyebrow">Closeout next step</span><h3>${html(next.title)}</h3><p class="meta">${html(next.text)}</p></div>${next.control}</div>
+    <dl class="client-details">
+      <div><dt>Notice received</dt><dd>${html(fmtDate(x.noticeOn))}</dd></div>
+      <div><dt>Service paid through</dt><dd>${html(fmtDate(x.paidThrough))}</dd></div>
+      <div><dt>Renewal</dt><dd>${x.renewal ? html(renewalMethod[x.renewal.method]) : 'Not verified'}</dd></div>
+      <div><dt>Handoff</dt><dd>${task ? html(label(task.status)) : 'Not on checklist'}</dd></div>
+    </dl>
+    ${x.renewal ? `<p class="meta">Private renewal reference: ${html(x.renewal.reference)}</p>` :
+      '<p class="meta">Check billing separately. This record has not changed Stripe or any renewal schedule.</p>'}
+    <p>${html(paidPeriod)}</p>
+    ${!withinPeriod && pending.length ? `<h3>Billing still to review</h3><ul class="list">${pending.map(d=>
+      row(d.number,d.deliveryHold ? 'Delivery needs review' : d.voidRequest ? 'Cancellation needs review' :
+      d.kind==='invoice' && d.status==='sent' ? 'Awaiting payment' : 'Private '+d.kind+' draft','','#billing/'+encodeURIComponent(d.id))).join('')}</ul>` : ''}
+    <div class="actions">
+      ${!x.renewal && !task && c.status==='active' ? actionButton('recordCareNotice','Edit notice dates',c.id) : ''}
+      ${x.renewal ? actionButton('previewCareConfirmation','Preview client confirmation',c.id)
+        : next.step!=='renewal' ? actionButton('confirmCareRenewal','Record renewal check',c.id) : ''}
+      ${task ? (next.step==='task' ? '' : actionButton('focusChecklistTask','Find handoff task',task.id)) :
+        next.step!=='prepare' ? actionButton('createCareHandoff','Add handoff to checklist',c.id) : ''}
+    </div>`);
+}
+// Keep the suggested action independent of the filter: a completed-only
+// view must not hide unfinished work. This does not assign or approve work.
+function checklistNext(c,tasks) {
+  const next=tasks.filter(t=>t.status!=='done').sort((a,b)=>
+    (a.due||'9999').localeCompare(b.due||'9999') ||
+    Number(b.status==='doing')-Number(a.status==='doing'))[0];
+  if (!next) return tasks.length ? `<div class="request-guide" role="group" aria-label="Checklist next step">
+    <div><span class="eyebrow">Checklist next step</span><h3>All current tasks are complete</h3>
+    <p class="meta">Add a follow-up if there’s more work. This doesn’t publish the site or notify the client.</p></div>
+    ${actionButton('newTask','Add follow-up task',c.id)}</div>` : '';
+  const detail = [next.status==='doing'?'In progress':'To do', next.due ? 'Due '+fmtDate(next.due) : 'No due date'].join(' · ');
+  return `<div class="request-guide" role="group" aria-label="Suggested next checklist task">
+    <div><span class="eyebrow">Suggested next task</span><h3>${html(next.title)}</h3><p class="meta">${html(detail)}</p></div>
+    ${actionButton('focusChecklistTask','Find in checklist',next.id)}</div>`;
+}
 function clientDetail(c) {
+  const access=accessInfo(c);
+  const inquiries=sortedNewest(state.data.tickets.filter(t=>t.manualInquiry && t.clientId===c.id));
   const tasks = state.data.tasks.filter(t=>String(t.clientId)===String(c.id));
   const reports = state.data.careReports.filter(report=>report.clientId===c.id).sort((a,b)=>b.month.localeCompare(a.month));
   const done = tasks.filter(t=>t.status==='done').length;
@@ -289,7 +483,7 @@ function clientDetail(c) {
     .sort((x,y)=>Number(x.status==='done')-Number(y.status==='done') || (x.due||'9999').localeCompare(y.due||'9999'));
   const readout = `<section class="panel client-overview" aria-label="Client details"><div><span class="eyebrow">Account</span><h2>Client details</h2>
     <dl class="client-details"><div><dt>Email</dt><dd>${html(c.email)}</dd></div><div><dt>Care plan</dt><dd>${html(c.plan||'Not set')}</dd></div><div><dt>Website</dt><dd>${html(c.website||'Not set')}</dd></div><div><dt>Status</dt><dd>${pill(c.status)}</dd></div></dl>
-    <div class="actions">${actionButton('editClient','Edit client',c.id)}${c.status==='active' ? actionButton('inviteClient','Create sign-in link',c.id) : ''}</div></div>
+    <div class="actions">${actionButton('editClient','Edit client',c.id)}</div></div>
     <div class="checklist-meter"><span class="eyebrow">Checklist progress</span><strong>${done} of ${count} complete</strong>
     <progress aria-label="Checklist progress" value="${done}" max="${count||1}"></progress><p class="meta">${count ? (count-done)+' task'+(count-done===1?'':'s')+' left' : 'Add a task or start from a template.'}</p></div></section>`;
   const rows = visible.length ? `<ul class="list">${visible.map(t=>`<li class="checklist-row" data-state="${html(t.status)}">
@@ -297,8 +491,11 @@ function clientDetail(c) {
      <div class="actions">${linkedTicketLink(t)}${actionButton('editTask','Edit',t.id)}${actionButton('deleteTask','Remove',t.id)}</div>
     </li>`).join('')}</ul>` : empty(count ? 'No tasks match this filter' : 'No checklist tasks',count ? 'Choose a different filter to see the rest of this checklist.' : 'Add a task or apply a starter checklist for this client.');
   return `<a class="back-link" href="#clients">← All clients</a>`+head(c.name,'Track this website’s tasks and manage client access without leaving this page.',actionButton('newTask','Add task',c.id,''),'Client workspace')+
-    readout+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
-    <div class="filter-bar"><label>Show tasks<select id="checklist-filter">${[['all','All tasks'],['remaining','Still to do'],['done','Completed']].map(([key,name])=>option(key,name,state.checklistFilter)).join('')}</select></label></div>${rows}</section>`+
+    readout+`<section class="panel" aria-labelledby="portal-access-heading"><div class="panel-heading"><h2 id="portal-access-heading" tabindex="-1">Portal access</h2>
+      ${access.action ? actionButton('inviteClient',access.action,c.id) : ''}</div><strong>${html(access.label)}</strong><p>${html(access.detail)}</p></section>`+
+    (inquiries.length ? section('Private inquiries',`<ul class="list">${inquiries.map(t=>row(t.subject,'Owner only','',ticketHref(t.id))).join('')}</ul>`) : '')+
+    agreementSection(c,tasks)+careCloseoutSection(c)+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading" tabindex="-1">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
+    ${checklistNext(c,tasks)}<div class="filter-bar"><label>Show tasks<select id="checklist-filter">${[['all','All tasks'],['remaining','Still to do'],['done','Completed']].map(([key,name])=>option(key,name,state.checklistFilter)).join('')}</select></label></div>${rows}</section>`+
     section('Published care summaries',reports.length ? `<ul class="list">${reports.map(report=>
       `<li class="row"><div class="row-main"><strong>${html(fmtDate(report.month+'-01',{month:'long',year:'numeric'}))}</strong>
       ${paragraph(report.summary)}${report.nextSteps ? paragraph(report.nextSteps) : ''}</div>
@@ -335,6 +532,40 @@ function invoiceActions(doc) {
   return (['draft','sent'].includes(doc.status) ? actionButton('cancelInvoice',doc.status==='draft' ? 'Cancel draft' : 'Cancel invoice',doc.id) : '') +
     (doc.status === 'sent' ? actionButton('replaceInvoice','Edit via replacement',doc.id) : '');
 }
+// A paid invoice can take the owner straight to its own receipt, even when
+// the billing list is filtered. A draft is not visible or emailed to clients.
+function invoiceReceipt(invoice) {
+  if (invoice?.kind !== 'invoice' || invoice.status !== 'paid') return;
+  return state.data.documents.find(doc => doc.kind === 'receipt' &&
+    doc.clientId === invoice.clientId && doc.invoiceId === invoice.id);
+}
+function receiptLink(invoice) {
+  const receipt = invoiceReceipt(invoice);
+  if (!receipt) return '';
+  return `<a class="button secondary small" data-invoice-receipt="${html(invoice.id)}" href="#billing/${encodeURIComponent(receipt.id)}">${receipt.status === 'draft' ? 'Review receipt draft' : 'Open receipt'}</a>`;
+}
+// Pair a receipt with the exact same client's recorded invoice; never guess
+// from invoice numbers, which can be absent on older records.
+function sourceInvoiceLink(receipt) {
+  if (receipt.kind !== 'receipt' || !receipt.invoiceId || !receipt.clientId) return '';
+  const invoice = state.data.documents.find(doc => doc.id === receipt.invoiceId &&
+    doc.kind === 'invoice' && doc.clientId === receipt.clientId && doc.status === 'paid');
+  return invoice ? `<a class="button secondary small" href="#billing/${encodeURIComponent(invoice.id)}">Original invoice ${html(invoice.number || '')}</a>` : '';
+}
+// A timeout is not proof of failure. Reconcile against the original billing
+// recipient before exposing a retry, and never search the mailbox from here.
+function deliveryGuide(d) {
+  if (!d?.deliveryHold) return '';
+  const kind = d.kind==='receipt' ? 'receipt' : 'invoice';
+  const recipient = d.clientSnapshot?.email;
+  return `<section class="panel" aria-labelledby="delivery-heading">
+    <div class="request-guide"><div><span class="eyebrow">Email delivery</span>
+    <h2 id="delivery-heading" tabindex="-1">Check Gmail Sent before retrying</h2>
+    <p>Flourish can’t confirm whether this ${kind} was sent. Open the studio’s Sent folder and search for <strong>${html(d.number || 'the document number')}</strong>${recipient ? `. Check that the message went to <strong>${html(recipient)}</strong>` : ' and check the recipient'}.</p>
+    ${d.deliveryAttemptAt ? '<p class="meta">If the send just started, wait at least one minute before confirming.</p>' : ''}
+    <p class="meta">If you find it, mark it sent without sending another copy. If you confirm it wasn’t sent, unlock a separate retry. If you’re not sure, leave it paused.</p>
+    </div><div class="actions">${actionButton('resolveSent','Mark as sent',d.id)}${actionButton('resolveNotSent','Unlock retry',d.id)}</div></div></section>`;
+}
 function billing() {
   const selected = selectedRecordId('billing');
   const documents = sortedNewest(state.data.documents).filter(d=>
@@ -343,6 +574,7 @@ function billing() {
     `<strong>${html(d.number || 'Draft')}</strong><span class="meta">${html(label(d.kind))}</span>`,
     html(cname(d.clientId)),html(d.paidOn ? fmtDate(d.paidOn) : d.due ? fmtDate(d.due) : (d.issuedAt ? fmtDate(d.issuedAt) : 'Not set')),money(d.totalCents),
     pill(d.status)+(d.stripeInvoiceId ? '<span class="meta">Stripe invoice</span>' : '')+
+    (d.agreementId ? '<span class="meta">Signed agreement deposit</span>' : '')+
     (d.deliveryHold ? '<span class="meta">Check Gmail Sent</span>' : '')+
     (d.voidRequest ? '<span class="meta">Cancellation awaiting Stripe confirmation</span>' : '')+
     (d.replacesInvoiceNumber ? '<span class="meta">Replaces '+html(d.replacesInvoiceNumber)+'</span>' : '')+
@@ -350,15 +582,16 @@ function billing() {
 
     `<div class="tools"><a class="button secondary small" href="/document/${encodeURIComponent(d.id)}" target="_blank" rel="noopener">View / print</a>
     ${d.deliveryHold
-      ? actionButton('resolveSent','Confirm sent',d.id)+actionButton('resolveNotSent','Confirm not sent',d.id)
+      ? (selected ? '' : `<a class="button secondary small" href="#billing/${encodeURIComponent(d.id)}">Review email delivery</a>`)
       : d.voidRequest ? '' : `${d.status==='draft' ? (d.kind==='receipt' ? actionButton('editReceipt','Edit receipt draft',d.id)+actionButton('publishReceipt','Publish without email',d.id) : (d.stripeStartedAt ? '' : actionButton('editInvoice','Edit draft',d.id)+actionButton('publishInvoice','Publish without email',d.id))) : ''}
       ${d.status!=='void' && !d.mailId ? actionButton('sendDoc',d.kind==='receipt'?'Email receipt':'Email invoice',d.id) : ''}`}
     ${d.kind==='invoice' && d.status==='sent' && !d.deliveryHold && !d.voidRequest && !d.stripeStartedAt ? actionButton('payment','Record payment',d.id) : ''}
     ${state.data.stripeInvoicing && d.kind==='invoice' && d.stripeInvoiceId && !['paid','void'].includes(d.status) ? actionButton('syncInvoice','Check payment',d.id) : ''}
-    ${invoiceActions(d)}</div>`,
+    ${receiptLink(d)}${sourceInvoiceLink(d)}${invoiceActions(d)}</div>`,
   ]);
   const filters = selected ? '<p class="filter-bar"><a href="#billing">See all billing documents</a></p>' : `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
   return head('Billing',state.data.stripeInvoicing ? 'Use Check payment on each open Stripe invoice to confirm payment and prepare a receipt.' : 'Manage invoices, record payments and refunds, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
+    deliveryGuide(selected && documents[0])+
     `<section class="panel" aria-label="Billing documents">${filters}${entries.length?table(['Document','Client','Date','Total','Status','Actions'],entries):empty('No documents here','Draft an invoice to get started. A receipt is created after you record payment.')}</section>`;
 }
 function appointments() {
@@ -366,7 +599,14 @@ function appointments() {
   const list = state.data.appointments.filter(item=>!selected || item.id===selected).sort((x,y)=> Number(y.status==='requested')-Number(x.status==='requested') || String(x.preferred||'').localeCompare(String(y.preferred||'')));
   return head('Appointments','Review preferred times and confirm meeting requests.')+
     (selected ? '<p class="filter-bar"><a href="#appointments">See all appointments</a></p>' : '')+
-    (list.length ? `<div class="section-stack">${list.map(a=>`<article class="panel"><div class="panel-heading"><h2>${html(a.title)}</h2>${pill(a.status)}</div><p class="meta">${html(cname(a.clientId))} · ${html(a.preferred || 'Flexible timing')}</p>${a.notes ? paragraph(a.notes) : ''}<div class="actions">${a.status!=='confirmed'?actionButton('confirmAppointment','Confirm request',a.id):''}${a.status!=='declined'?actionButton('declineAppointment','Decline request',a.id):''}</div></article>`).join('')}</div>` : section('Client requests',empty('Nothing to schedule','New appointment requests will appear here.')));
+    (list.length ? `<div class="section-stack">${list.map(a=>`<article class="panel"><div class="panel-heading"><h2>${html(a.title)}</h2>${pill(a.status)}</div>
+    <p class="meta">${html(cname(a.clientId))} · Requested: ${html(a.preferred || 'Flexible timing')}</p>
+    ${a.notes ? paragraph(a.notes) : ''}
+    ${a.status==='confirmed' ? (a.meetingDate
+      ? `<p><strong>Confirmed:</strong> ${html(fmtDate(a.meetingDate))} · ${html(a.meetingTime)} Mountain Time</p>${paragraph(a.meetingDetails)}`
+      : '<p class="meta">No exact time is posted for this earlier confirmation.</p>') : ''}
+    <div class="actions">${a.status==='requested'?actionButton('confirmAppointment','Set time and confirm',a.id)+actionButton('declineAppointment','Decline request',a.id):''}
+    ${a.status==='confirmed'?(!a.meetingDate?actionButton('confirmAppointment','Add confirmed time',a.id):actionButton('rescheduleAppointment','Change confirmed time',a.id))+actionButton('cancelAppointment','Cancel meeting',a.id):''}</div></article>`).join('')}</div>` : section('Client requests',empty('Nothing to schedule','New appointment requests will appear here.')));
 }
 
 // A native dialog traps keyboard focus and supports Escape. Error messages
@@ -389,18 +629,22 @@ function alertForm(form, message) {
   const output = $('[data-form-error]',form);
   if (output) { output.textContent = message; output.hidden = false; }
 }
-function clientForm(c) {
-  showDialog(c ? 'Edit client' : 'Add client',formMarkup('saveClient',`<div class="field-grid">
+function clientForm(c, source) {
+  const fromInquiry=Boolean(source);
+  showDialog(c ? 'Edit client' : fromInquiry ? 'Add client from inquiry' : 'Add client',formMarkup('saveClient',`
+    ${fromInquiry ? `<input type="hidden" name="sourceInquiryId" value="${html(source.id)}">
+      <p class="meta">Review the email and enter the business name. The original inquiry stays private and linked to the new record. No portal access is granted and no email is sent.</p>` : ''}
+    <div class="field-grid">
     ${field('name','Business name',c?.name,'required maxlength="120" autofocus')}
-    ${field('email','Portal and billing email',c?.email,'required maxlength="240" autocomplete="email"','email')}
+    ${field('email','Portal and billing email',c?.email || source?.from,'required maxlength="240" autocomplete="email"','email')}
     ${field('website','Website URL',c?.website,'maxlength="300" placeholder="https://…"','url')}
     ${field('plan','Care plan or notes',c?.plan,'maxlength="120" placeholder="e.g., Ongoing care"')}
     <label>Status<select name="status">${options(['active','paused'],c?.status||'active')}</select></label></div>
-    ${c ? '' : `<div class="onboarding-options"><label>Starter checklist<select name="template">${templateOptions()}</select></label><label class="check"><input type="checkbox" name="createInvite"> Create a private portal sign-in link</label><p class="meta">No email is sent. Copy the link to share it yourself.</p></div>`}`,c?'Save client':'Create client',c?.id));
+    ${c ? '<p class="meta">Pausing access signs the client out and disables their open link. Changing the email requires a new sign-in link.</p>' : `<div class="onboarding-options"><label>Starter checklist<select name="template">${templateOptions()}</select></label>${fromInquiry ? '' : '<label class="check"><input type="checkbox" name="createInvite"> Create a private portal sign-in link</label><p class="meta">No email is sent. Copy the link to share it yourself.</p>'}</div>`}`,c?'Save client':'Create client',c?.id));
 }
 function taskForm(t, presetClient='') {
   if (!state.data.clients.length) return setNotice('Add a client before creating a website task.',true);
-  showDialog(t ? 'Edit website task' : 'Add website task', formMarkup('saveTask',`${(clientDetailId() || t?.sourceTicketId)
+  showDialog(t ? 'Edit website task' : 'Add website task', formMarkup('saveTask',`${(clientDetailId() || t?.sourceTicketId || t?.sourceCareCloseoutId)
     ? `<p class="meta">Checklist for ${html(cname(t?.clientId||presetClient||clientDetailId()))}</p><input type="hidden" name="clientId" value="${html(t?.clientId||presetClient||clientDetailId())}">`
     : `<label>Client<select required name="clientId">${clientsOptions(t?.clientId||presetClient)}</select></label>`}
    ${field('title','Task',t?.title,'required maxlength="180" autofocus placeholder="e.g., Update spring services page"')}
@@ -421,6 +665,13 @@ function lineMarkup(line={}) {
 }
 function invoiceForm(draft) {
   if (!state.data.clients.length) return setNotice('Add a client before drafting an invoice.',true);
+  if (draft?.extraWorkId || draft?.agreementId) {
+    showDialog('Edit due date',formMarkup('draftInvoice',`
+      <p>The client, scope, and fee match the written terms and can’t be changed here.</p>
+      <p class="meta">${html(cname(draft.clientId))} · ${html(draft.lines[0].description)} · ${money(draft.totalCents)}</p>
+      ${field('due','Due date',dateValue(draft.due),'required autofocus','date')}`,'Save due date',draft.id));
+    return;
+  }
   showDialog(draft ? 'Edit invoice draft' : 'Draft invoice',formMarkup('draftInvoice',`<p class="meta">Drafts stay private until you publish or email them. Check details before sending.</p>
    <div class="field-grid"><label>Client<select required name="clientId" autofocus>${clientsOptions(draft?.clientId)}</select></label>${field('due','Due date',dateValue(draft?.due),'required','date')}</div>
    <div id="invoice-lines" class="invoice-lines">${draft?.lines?.length ? draft.lines.map(lineMarkup).join('') : lineMarkup()}</div>
@@ -447,12 +698,22 @@ function updateTotal() {
   target.textContent = 'Total: '+money(lines.reduce((sum,x)=>sum+(x.quantity*x.unitCents || 0),0));
 }
 const actionSuccess = {
+  logInquiry:'Inquiry saved privately. No email or invitation was sent.',
+  saveInquiryNextStep:'Private next action updated.',
+  recordCareNotice:'Cancellation notice saved. Access and billing are unchanged.',
+  confirmCareRenewal:'Renewal check recorded. No billing changes were made.',
+  createCareHandoff:'Added the private handoff task to the website checklist.',
+  recordAgreement:'Signed agreement recorded privately.',
+  draftAgreementDeposit:'Private deposit draft ready. Nothing was sent.',
+  quoteExtraWork:'Private quote saved. Nothing was sent.',
+  recordExtraApproval:'Written fee approval recorded. Nothing was sent.',
+  draftExtraInvoice:'Private invoice draft ready. Nothing was published or sent.',
   sendReview:'Preview shared in the client portal.', publishChange:'Publication recorded.',
   publishCareReport:'Care summary published.', saveClient:'Client saved.', saveTask:'Website task saved.', ticketStatus:'Ticket status updated.',
   assignTicket:'Client account updated.', reply:'Message posted.', emailReply:'Email request sent to the mail service.',
   cancelInvoice:'Invoice canceled. No email was sent.', replaceInvoice:'Original canceled. Review and send the replacement draft when ready.', recordRefund:'External refund recorded. No funds were moved.',
   draftInvoice:'Invoice draft saved.', publishInvoice:'Invoice published to the client portal.', sendDocument:'Document emailed.',
-  recordPayment:'Payment recorded and a private receipt draft created.', saveReceipt:'Receipt draft saved.', publishReceipt:'Receipt published to the client portal.', resolveDocumentDelivery:'Email attempt resolved.', deleteTask:'Task removed.', appointmentStatus:'Appointment updated.',
+  recordPayment:'Payment recorded and a private receipt draft created.', saveReceipt:'Receipt draft saved.', publishReceipt:'Receipt published to the client portal.', resolveDocumentDelivery:'Email attempt resolved.', deleteTask:'Task removed.', appointmentStatus:'Appointment updated.', rescheduleAppointment:'New confirmed time shown in the client portal. No email or calendar invite was sent.',
 };
 function mailFeedback(result,fallback) {
   const mode = String(result.mailMode || state.data.mailMode || '').toLowerCase();
@@ -466,7 +727,7 @@ function invitePanel(urlText) {
   let target;
   try { target = new URL(urlText,location.origin); } catch { throw new Error('The server did not return an invite link.'); }
   if (!['http:','https:'].includes(target.protocol)) throw new Error('The server did not return a valid invite link.');
-  showDialog('Client sign-in link',`<div class="form-stack"><p>Share this private link only with the intended client. Don’t post it publicly.</p>${field('inviteUrl','Private link',target.href,'readonly autofocus','url')}<div class="actions">${actionButton('copyInvite','Copy link','','')}<button type="button" class="button secondary" data-close>Done</button></div></div>`);
+  showDialog('Client sign-in link',`<div class="form-stack"><p>Copy and share this link privately with the intended client. It works once and expires in 3 days. The portal hasn’t emailed it.</p>${field('inviteUrl','Private link',target.href,'readonly autofocus','url')}<div class="actions">${actionButton('copyInvite','Copy link','','')}<button type="button" class="button secondary" data-close>Done</button></div></div>`);
 }
 function confirmAction(action,id,title,copy,submit,extra={}) {
   // Purpose-specific actions are submitted from this confirmation, never simply
@@ -496,6 +757,22 @@ function receiptForm(doc) {
 }
 async function runCommand(command,id,button) {
   switch (command) {
+    case 'logInquiry':
+      showDialog('Log website inquiry',formMarkup('logInquiry',`
+        <p>Use an inquiry you’ve received. Paste the relevant message, including the visitor’s goal and any timing. This saves a private record without sending email or setting up client access.</p>
+        ${field('from','Sender email','','required maxlength="254" autofocus','email')}
+        ${field('subject','Email subject','','required maxlength="160"')}
+        <label>Inquiry details<textarea name="body" required maxlength="6000" rows="7"></textarea></label>
+        ${field('nextStep','Next action (optional)','','maxlength="160" placeholder="e.g., Ask how bookings work today"')}`,'Save private inquiry'));
+      break;
+    case 'editInquiryNextStep': {
+      const t = record('tickets',id);
+      if (!t?.manualInquiry) break;
+      showDialog('Edit private next action',formMarkup('saveInquiryNextStep',`
+        <p>Record what you’ll do next. Leave it blank to clear it. This will not contact the sender.</p>
+        ${field('nextStep','Next action',t.nextStep,'maxlength="160" autofocus')}`,'Save next action',id));
+      break;
+    }
     case 'connectGmail': {
       const result = await api('/api/email/gmail-connect',{});
       if (result.connected) { setNotice('Gmail passed the setup check. No email was sent.'); break; }
@@ -503,6 +780,33 @@ async function runCommand(command,id,button) {
       if (target.protocol !== 'https:' || !['connect.vercel.com','vercel.com'].includes(target.hostname))
         throw new Error('Unexpected Gmail authorization link.');
       location.assign(target.href);
+      break;
+    }
+    case 'quoteExtraWork':
+    case 'recordExtraApproval':
+    case 'draftExtraInvoice': {
+      const t = record('tickets',id);
+      if (!t) break;
+      const quote = state.data.extraWork.find(q=>q.ticketId===id);
+      const version = `<input type="hidden" name="version" value="${html(quote?.version || '')}">`;
+      if (command==='quoteExtraWork') {
+        showDialog('Extra-work quote',formMarkup(command,`${version}
+          <p>Save a private quote for ${html(cname(t.clientId))}. Share the scope and price separately and get the client’s written approval.</p>
+          ${field('description','Extra work (appears on the invoice)',quote?.description,'required maxlength="200" autofocus')}
+          ${field('fee','Fixed fee ($)',quote ? (quote.feeCents/100).toFixed(2) : '', 'required min="0.01" max="100000" step="0.01"','number')}`,'Save private quote',id));
+      } else if (quote) {
+        const terms = `<p><strong>${money(quote.feeCents)}</strong> · ${html(quote.description)} · ${html(cname(t.clientId))}</p>`;
+        if (command==='recordExtraApproval') {
+          showDialog('Record written fee approval',formMarkup(command,`${version}${terms}
+            <p>Record this only after the client has agreed to this exact scope and price in writing. Approving a preview does not count.</p>
+            ${field('approvedOn','Date approved',localStudioDate(),'required','date')}
+            ${field('reference','Private approval reference','','required maxlength="200" autofocus placeholder="e.g. Change order 03 or email subject"')}`,'Record fee approval',id));
+        } else {
+          showDialog('Prepare extra-work invoice',formMarkup(command,`${version}${terms}
+            <p>This saves a private draft only. Nothing is sent and no payment is taken.</p>
+            ${field('due','Due date','','required autofocus','date')}`,'Create invoice draft',id));
+        }
+      }
       break;
     }
     case 'focusReply':
@@ -517,11 +821,19 @@ async function runCommand(command,id,button) {
       break;
     }
     case 'newClient': clientForm(); break;
+    case 'clientFromInquiry': {
+      const t=record('tickets',id);
+      if (t?.manualInquiry && !t.clientId && !state.data.clients.some(c=>c.email===t.from)) clientForm(null,t);
+      break;
+    }
     case 'editClient': clientForm(record('clients',id)); break;
     case 'inviteClient': {
       const c = client(id);
       if (!c) break;
-      confirmAction('invite',id,'Create private sign-in link',`Create a private sign-in link for ${c.name} (${c.email}). No email is sent automatically.`,'Create link');
+      const access=accessInfo(c);
+      if (!access.action) break;
+      const reset=access.state==='ready';
+      confirmAction('invite',id,access.action,`For ${c.name} (${c.email}). This replaces any earlier link. No email is sent.${reset ? ' Their current password works until they use the new link.' : ''}`,'Create link');
       break;
     }
     case 'copyInvite': {
@@ -582,6 +894,76 @@ async function runCommand(command,id,button) {
       await mutate('taskStatus',{id,status:task.status==='todo'?'doing':'done'});
       await load(); render(); setNotice('Task status updated.');
       $('#workspace').focus({preventScroll:true});
+      break;
+    }
+    case 'focusChecklist':
+      $('#checklist-heading')?.focus();
+      break;
+    case 'focusPortalAccess':
+      if (String(clientDetailId())===String(id)) $('#portal-access-heading')?.focus();
+      break;
+    case 'focusChecklistTask': {
+      const task = record('tasks',id);
+      if (!task || String(clientDetailId()) !== String(task.clientId)) break;
+      if ((state.checklistFilter==='done' && task.status!=='done') || (state.checklistFilter==='remaining' && task.status==='done')) {
+        state.checklistFilter = task.status==='done' ? 'done' : 'remaining';
+        render();
+      }
+      const checkbox = [...view.querySelectorAll('[data-task-toggle]')].find(input=>input.dataset.taskToggle===id);
+      (checkbox || $('#checklist-heading'))?.focus();
+      break;
+    }
+    case 'recordCareNotice':
+    case 'confirmCareRenewal':
+    case 'createCareHandoff':
+    case 'previewCareConfirmation': {
+      const c = client(id);
+      if (!c) break;
+      const x = careCloseout(id);
+      if (command==='recordCareNotice') {
+        showDialog('Record cancellation notice',formMarkup(command,`
+          <p>Use the client’s actual notice and the last day they have paid for. This does not stop billing or change portal access.</p>
+          ${field('noticeOn','Notice received',x?.noticeOn || localStudioDate(),'required autofocus max="'+localStudioDate()+'"','date')}
+          ${field('paidThrough','Service paid through (last day)',x?.paidThrough || '','required','date')}`,'Save notice',id));
+      } else if (x) {
+        const rev = `<input type="hidden" name="revision" value="${html(x.revision)}">`;
+        if (command==='confirmCareRenewal') {
+          showDialog('Record renewal check',formMarkup(command,`${rev}
+            <p>Check your billing records first. If you use a provider, confirm it is set not to renew after ${html(fmtDate(x.paidThrough))}. This form only records what you verified.</p>
+            <label>What did you verify?<select name="method" required autofocus>${option('','Choose one','')}${Object.entries(renewalMethod).map(([key,value])=>option(key,value,'')).join('')}</select></label>
+            ${field('reference','Private confirmation reference','','required maxlength="160" placeholder="e.g., Billing record title or short note"')}`,'Save renewal check',id));
+        } else if (command==='createCareHandoff') {
+          confirmAction(command,id,'Add private handoff task',
+            'Prepare the website export and verify which account or domain access the client should retain. The task is due on '+fmtDate(x.paidThrough)+'. Nothing is sent or transferred.',
+            'Add to checklist',{revision:x.revision});
+        } else if (x.renewal) {
+          const copy = 'Subject: Website care cancellation confirmation\n\nHi,\n\nI received your cancellation notice on '+fmtDate(x.noticeOn)+
+            '. Your paid website care period ends on '+fmtDate(x.paidThrough)+', and the plan will not renew after that date. I’ll follow up separately to arrange the website and access handoff.\n\nFlourish Web Studio';
+          showDialog('Client confirmation preview',`<div class="form-stack"><p>This is an unsent draft. Review the dates and copy it into your own message when ready. It does not include your private notes.</p>
+            <label>Message draft<textarea rows="9" readonly autofocus>${html(copy)}</textarea></label>
+            <button type="button" class="button secondary" data-close>Done</button></div>`);
+        }
+      }
+      break;
+    }
+    case 'recordAgreement': {
+      const account = client(id);
+      if (!account) break;
+      showDialog('Record signed agreement',formMarkup('recordAgreement',
+        `<p>Only record an agreement already signed outside the portal for ${html(account.name)}. Keep the signed document in your private files.</p>
+         ${field('version','Agreement version','','required maxlength="100" autofocus placeholder="e.g., Website build v1"')}
+         ${field('signedOn','Date signed','','required max="'+localStudioDate()+'"','date')}
+         ${field('reference','Private filename or reference','','required maxlength="200" placeholder="Do not paste passwords or access links"')}
+         ${field('deposit','Agreed deposit ($; enter 0 if none)','','required min="0" max="100000" step="0.01"','number')}`,
+         'Save agreement',id));
+      break;
+    }
+    case 'draftAgreementDeposit': {
+      const agreement = record('agreements',id);
+      if (!agreement) break;
+      showDialog('Prepare deposit invoice',formMarkup('draftAgreementDeposit',
+        `<p>Draft a ${money(agreement.depositCents)} invoice for ${html(cname(agreement.clientId))}. Check the due date against the signed agreement. Nothing is emailed, published, or charged.</p>
+          ${field('due','Due date','','required min="'+localStudioDate()+'" autofocus','date')}`,'Create private draft',id));
       break;
     }
     case 'newInvoice': invoiceForm(); break;
@@ -652,7 +1034,13 @@ async function runCommand(command,id,button) {
       const result = await mutate('syncInvoice',{id});
       await load();
       render();
-      setNotice(result.paid ? 'Stripe payment confirmed. Review the receipt draft.' : 'Full payment has not been confirmed by Stripe.');
+      const receipt = result.paid && invoiceReceipt(record('documents',id));
+      setNotice(!result.paid ? 'Stripe did not confirm full payment. This check did not mark the invoice paid.' :
+        receipt?.status === 'draft' ? 'Stripe reports this invoice paid. Your receipt draft is private until you publish or email it.' :
+        receipt ? 'Stripe reports this invoice paid. Open the linked receipt to review it.' :
+        'Stripe reports this invoice paid. No receipt is linked to it.');
+      if (receipt) [...view.querySelectorAll('[data-invoice-receipt]')]
+        .find(link => link.dataset.invoiceReceipt === id)?.focus();
       break;
     }
     case 'checkStripe': {
@@ -674,13 +1062,40 @@ async function runCommand(command,id,button) {
       confirmAction('sendDocument',id,`Email ${doc.kind==='receipt'?'receipt':'invoice'}`,`${c?.name || 'Client'} (${c?.email || 'no email'}) · ${money(doc.totalCents)}. ${destination}${doc.kind==='invoice' && doc.status!=='paid' && (state.data.stripeInvoicing || doc.stripeInvoiceUrl) ? ' The email includes a Stripe payment link.' : ''}`,'Send email');
       break;
     }
-    case 'confirmAppointment':
-    case 'declineAppointment': {
+    case 'confirmAppointment': {
       const appt = record('appointments',id);
-      const confirm = command==='confirmAppointment';
-      if (appt) confirmAction('appointmentStatus',id,confirm?'Confirm appointment':'Decline appointment',confirm
-        ? `Confirm “${appt.title}” for ${cname(appt.clientId)} at their requested time: ${appt.preferred || 'flexible timing'}.`
-        : `Decline “${appt.title}” for ${cname(appt.clientId)}.`,confirm?'Confirm':'Decline',{status:confirm?'confirmed':'declined'});
+      if (!appt) break;
+      showDialog('Confirm appointment',formMarkup('appointmentStatus',`
+        <input type="hidden" name="status" value="confirmed">
+        <p><strong>${html(appt.title)}</strong> · ${html(cname(appt.clientId))}</p>
+        <p>Requested: ${html(appt.preferred || 'Flexible timing')}. Enter the exact Mountain Time and how to join. The client will see this in the portal. No email or calendar invite is sent.</p>
+        <div class="field-grid">${field('meetingDate','Meeting date','',`required min="${localStudioDate()}" autofocus`,'date')}
+        ${field('meetingTime','Start time (Mountain Time)','','required','time')}</div>
+        <label>How to join (visible to client)<textarea name="meetingDetails" required maxlength="500" rows="3" placeholder="Example: Flourish will call the number we agreed on."></textarea></label>`,'Confirm meeting',id));
+      break;
+    }
+    case 'declineAppointment':
+    case 'rescheduleAppointment': {
+      const appt = record('appointments',id);
+      if (appt?.status!=='confirmed' || !appt.meetingDate) break;
+      showDialog('Change confirmed time',formMarkup('rescheduleAppointment',`
+        <input type="hidden" name="previousDate" value="${html(appt.meetingDate)}">
+        <input type="hidden" name="previousTime" value="${html(appt.meetingTime)}">
+        <input type="hidden" name="previousRevision" value="${html(appt.rescheduledAt)}">
+        <p><strong>${html(appt.title)}</strong> · ${html(cname(appt.clientId))}</p>
+        <p><strong>Current time:</strong> ${html(fmtDate(appt.meetingDate))} · ${html(appt.meetingTime)} Mountain Time</p>
+        <div class="field-grid">${field('meetingDate','New date','','required min="'+localStudioDate()+'" autofocus','date')}
+        ${field('meetingTime','New start time (Mountain Time)','','required','time')}</div>
+        <label>Joining instructions for the new time (visible to client)<textarea name="meetingDetails" required maxlength="500" rows="3"></textarea></label>
+        <p class="meta">Confirm only after agreeing on the new time with the client. This replaces the current time and joining instructions in their portal. It doesn’t send email or update a calendar.</p>`,'Confirm new time',id));
+      break;
+    }
+    case 'cancelAppointment': {
+      const appt = record('appointments',id);
+      const cancel = command==='cancelAppointment';
+      if (appt) confirmAction('appointmentStatus',id,cancel?'Cancel meeting':'Decline appointment',
+        `${cancel?'Cancel':'Decline'} “${appt.title}” for ${cname(appt.clientId)}? The client will see the change in the portal. No email is sent.`,
+        cancel?'Cancel meeting':'Decline',{status:cancel?'canceled':'declined'});
       break;
     }
   }
@@ -725,9 +1140,14 @@ document.addEventListener('submit',async event => {
       fields.internal = intent === 'internal' || ticket?.source === 'email' || fields.internal === 'on';
     }
     if (action === 'draftInvoice') {
-      fields = {id:fields.id,clientId:fields.clientId,due:fields.due,lines:collectLines(form)};
+      const old = record('documents',fields.id);
+      const locked = old?.extraWorkId || old?.agreementId;
+      fields = {id:fields.id,clientId:locked ? old.clientId : fields.clientId,
+        due:fields.due,lines:locked ? old.lines : collectLines(form)};
       if (!fields.lines.every(l=>l.description && Number.isSafeInteger(l.quantity) && l.quantity>0 && Number.isSafeInteger(l.unitCents) && l.unitCents>=0) || !fields.lines.some(l=>l.unitCents>0)) throw new Error('Add a description, whole-number quantity, and valid price for every line.');
     }
+    if (action === 'recordAgreement') fields.depositCents = dollarsToCents(fields.deposit);
+    if (action === 'quoteExtraWork') fields.feeCents = dollarsToCents(fields.fee);
     if (action === 'recordRefund') fields = {id:fields.id,amountCents:dollarsToCents(fields.amount),refundedOn:fields.refundedOn,reference:fields.reference};
     if (action === 'invite') fields = {clientId:form.dataset.id};
     if (action === 'applyChecklist') fields = {clientId:form.dataset.id,template:fields.template};
@@ -737,20 +1157,37 @@ document.addEventListener('submit',async event => {
       if (fields.createInvite && fields.status==='paused') throw new Error('Choose Active to create a sign-in link, or leave Create link unchecked.');
     }
     const result = await mutate(action,fields);
-    if (action === 'invite') { invitePanel(result.url); return; }
+    if (action === 'invite') {
+      invitePanel(result.url);
+      // Show the one-time copy first, even if the status refresh fails.
+      try { await load(); render(); }
+      catch { setNotice('Link created. Reload after copying it to see the updated status.',true); }
+      return;
+    }
     if (dialog.contains(form)) dialog.close();
     await load();
     if (creatingClient && result.client?.id) {
       state.checklistFilter = 'all';
       location.hash = clientHref(result.client.id);
     }
+    if (action === 'logInquiry' && result.ticket?.id) {
+      state.inboxFilter = 'all';
+      state.ticketId = result.ticket.id;
+      history.replaceState(null,'',ticketHref(result.ticket.id));
+    }
     render();
     let note = ['sendDocument','emailReply'].includes(action) ? mailFeedback(result,actionSuccess[action]) : actionSuccess[action];
+    if (action === 'logInquiry' && !result.created) note = 'Opened the existing inquiry. Nothing was duplicated.';
+    if (action === 'createCareHandoff' && !result.created) note = 'A handoff task is already on the checklist.';
+    if (action === 'draftAgreementDeposit' && !result.created) note = 'Opened the existing deposit invoice. Nothing new was created.';
+    if (action === 'draftExtraInvoice' && !result.created) note = 'This quote already has an invoice. Nothing new was created.';
     if (action === 'taskFromTicket') note = result.created ? 'Task added to the client’s private checklist.' : 'This request already has a linked task.';
     if (action === 'applyChecklist') note = result.added ? `${result.added} task${result.added===1?'':'s'} added.` : 'No new tasks were needed.';
-    if (creatingClient) note = result.added ? `Client created with ${result.added} starter task${result.added===1?'':'s'}.` : 'Client created.';
+    if (creatingClient && result.inquiryLinked) note = 'Client created and inquiry linked privately. No sign-in or email.';
+    else if (creatingClient) note = result.added ? `Client created with ${result.added} starter task${result.added===1?'':'s'}.` : 'Client created.';
     setNotice(note || 'Saved.');
-    if (action === 'replaceInvoice' && result.replacement?.status === 'draft') invoiceForm(result.replacement);
+    if (action === 'draftAgreementDeposit' && result.document?.id) location.hash = '#billing/'+encodeURIComponent(result.document.id);
+    else if (action === 'replaceInvoice' && result.replacement?.status === 'draft') invoiceForm(result.replacement);
     else if (creatingClient && result.url) invitePanel(result.url);
     else $('#workspace').focus({preventScroll:true});
   } catch (error) {
@@ -760,7 +1197,12 @@ document.addEventListener('submit',async event => {
       try {
         await load();
         if (record('documents',form.dataset.id)?.deliveryHold) {
-          dialog.close(); render(); setNotice(error.message,true); return;
+          dialog.close();
+          history.pushState(null,'','#billing/'+encodeURIComponent(form.dataset.id));
+          render();
+          $('#delivery-heading')?.focus();
+          setNotice(error.message,true);
+          return;
         }
       } catch { /* preserve the original send error */ }
     }

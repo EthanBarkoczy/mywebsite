@@ -21,7 +21,7 @@ const token = () => randomBytes(32).toString("base64url");
 const emailPattern = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const values = {
   ticket: ["open","inProgress","waiting","review","published","closed"], task: ["todo","doing","done"],
-  appointment:["requested","confirmed","declined"], client:["active","paused"]
+  appointment:["confirmed","declined","canceled"], client:["active","paused"]
 };
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
@@ -241,9 +241,26 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     return row;
   }
   async function scoped(user) {
-    if (user.role === "owner")
-      return Object.fromEntries([...(await Promise.all(["clients","tickets","messages","tasks","appointments","documents","careReports"].map(async k=>[k,await list(k)]))),["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)],["stripeDashboardAccount",stripe ? env.STRIPE_INVOICE_ACCOUNT : null]]);
-    const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,voidRequest,voidedAt,voidedBy,replacementId,replacesInvoiceNumber,replacesInvoiceId,...doc })=>doc);
+    if (user.role === "owner") {
+      // The owner sees access readiness, never invitation codes, hashes or passwords.
+      const [clients,accessRows] = await Promise.all([list("clients"),db.all(`
+        SELECT r.id, u.id IS NOT NULL AS has_login, i.expires
+        FROM records r
+        LEFT JOIN users u ON u.clientId=r.id AND u.role='client'
+        LEFT JOIN invites i ON i.clientId=r.id
+        WHERE r.kind='clients'`)]);
+      const byId = new Map(accessRows.map(row=>[row.id,row]));
+      const time=Date.now();
+      const withAccess = clients.map(c=>{
+        const row=byId.get(c.id);
+        const expires=Number(row?.expires || 0);
+        const signIn = c.status === "paused" ? "paused" : row?.has_login ? "ready" :
+          expires>time ? "pending" : expires ? "expired" : "notSetup";
+        return {...c,portalAccess:{signIn,expiresAt:expires>time && signIn!=="paused" ? new Date(expires).toISOString() : null}};
+      });
+      return Object.fromEntries([...(await Promise.all(["tickets","messages","tasks","appointments","documents","careReports","extraWork","agreements","careCloseouts"].map(async k=>[k,await list(k)]))),["clients",withAccess],["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)],["stripeDashboardAccount",stripe ? env.STRIPE_INVOICE_ACCOUNT : null]]);
+    }
+    const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,voidRequest,voidedAt,voidedBy,replacementId,replacesInvoiceNumber,replacesInvoiceId,extraWorkId,agreementId,...doc })=>({...doc,paymentPaused:Boolean(voidRequest)}));
     const tickets = (await list("tickets",user.clientId));
     const {id,name,email,website,plan,status} = await get("clients",user.clientId) || {};
     return {
@@ -323,6 +340,10 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     switch (body.action) {
       case "saveClient": {
         owner(user);
+        // This is a deliberate owner handoff, not lead conversion on receipt.
+        const source = body.sourceInquiryId === undefined ? null : await requireRecord("tickets",body.sourceInquiryId);
+        if (source && (!source.manualInquiry || source.source!=="email" || source.clientId || body.id || body.createInvite===true))
+          fail(409,"Use an unlinked website inquiry to create a client without portal access.");
         const old = body.id ? (await requireRecord("clients",body.id)) : {};
         const address = email(body.email);
         const account = (await db.get("SELECT * FROM users WHERE email=?",address));
@@ -341,9 +362,10 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
             if (login && old.email === address) (await db.run("UPDATE users SET name=? WHERE id=?",fields.name,login.id));
             if (login && old.email !== address) (await db.run("DELETE FROM users WHERE id=?",login.id));
           }
+          if (source) await put("tickets",{...source,clientId:saved.id});
           const added = (await addChecklist(saved.id,body.template));
           const url = body.createInvite === true ? (await makeInvite(saved)) : undefined;
-          return { client:saved, added, ...(url ? {url} : {}) };
+          return { client:saved, added, ...(source ? {inquiryLinked:true} : {}), ...(url ? {url} : {}) };
         }));
       }
       case "invite": {
@@ -372,7 +394,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         owner(user);
         const old = body.id ? (await requireRecord("tasks",body.id)) : {};
         const c = (await requireRecord("clients",body.clientId));
-        if (old.sourceTicketId && old.clientId !== c.id) fail(409,"A task linked to a request must stay with that client.");
+        if ((old.sourceTicketId || old.sourceCareCloseoutId) && old.clientId !== c.id) fail(409,"A linked task must stay with that client.");
         const provenance = old.clientId && old.clientId !== c.id ? {templateKey:null,checklist:null} : {};
         return { task:(await put("tasks",{...old,...provenance,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:option(body.status,values.task)})) };
       }
@@ -403,6 +425,30 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           })};
         });
       }
+      case "logInquiry": {
+        owner(user);
+        const from = email(body.from);
+        const subject = str(body.subject,160,"Subject");
+        const details = str(body.body,6000,"Inquiry details").replace(/\r\n/g,"\n");
+        const nextStep = str(body.nextStep,160,"Next action",false);
+        // Reuse the private email ticket path without connecting or sending mail.
+        // A repeated paste reopens the existing record instead of overwriting it.
+        return await transaction(async () => {
+          const existing = (await list("tickets")).find(t=>t.manualInquiry && t.from===from &&
+            t.subject===subject && t.body===details);
+          if (existing) return {ticket:existing,created:false};
+          return {ticket:await put("tickets",{clientId:null,from,subject,body:details,status:"open",
+            source:"email",manualInquiry:true,nextStep}),created:true};
+        });
+      }
+      case "saveInquiryNextStep": {
+        owner(user);
+        return await transaction(async () => {
+          const t = await requireRecord("tickets",body.id);
+          if (!t.manualInquiry) fail(409,"This is not a manually logged inquiry.");
+          return {ticket:await put("tickets",{...t,nextStep:str(body.nextStep,160,"Next action",false)})};
+        });
+      }
       case "newTicket": {
         clientUser(user);
         const category = option(body.category ?? "question", ["content","broken","question"]);
@@ -421,6 +467,8 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           const t = await requireRecord("tickets",body.id);
           if (body.action === "ticketStatus") {
             const status = option(body.status,values.ticket);
+            if (t.manualInquiry && ["review","published"].includes(status))
+              fail(409,"Use Open, In progress, Waiting, or Closed for a logged inquiry.");
             if (t.source === "portal" && ["review","published"].includes(status))
               fail(409,"Use Send preview or Record publication.");
             return {ticket:await put("tickets",{...t,status,statusChangedAt:now()})};
@@ -496,6 +544,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         const claim = await transaction(async () => {
           const t = await requireRecord("tickets",body.id);
           if (t.source !== "email") fail(409,"Use a portal reply for this ticket.");
+          if (t.manualInquiry) fail(409,"Reply in the original email thread.");
           const address = email(t.from.match(/<([^<>]+)>\s*$/)?.[1] || t.from);
           const key = "cortelis-reply/" + hash(t.id + "\0" + text);
           if ((await list("messages")).some(m=>m.deliveryKey===key)) return null;
@@ -521,10 +570,158 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         clientUser(user);
         return { appointment:(await put("appointments",{clientId:user.clientId,title:str(body.title,160,"Appointment"),preferred:str(body.preferred,180,"Preferred date and time"),notes:str(body.notes,2000,"Notes",false),status:"requested"})) };
       }
+      case "rescheduleAppointment":
       case "appointmentStatus": {
         owner(user);
-        const a = (await requireRecord("appointments",body.id));
-        return { appointment:(await put("appointments",{...a,status:option(body.status,values.appointment)})) };
+        const a = await requireRecord("appointments",body.id);
+        const rescheduling = body.action === "rescheduleAppointment";
+        const status = rescheduling ? "confirmed" : option(body.status,values.appointment);
+        if (status === "confirmed") {
+          // A preference can be a range; it is never the confirmed time.
+          if (rescheduling) {
+            // Reject a stale form rather than replacing a time changed in another tab.
+            if (a.status !== "confirmed" || !a.meetingDate ||
+                body.previousDate !== a.meetingDate || body.previousTime !== a.meetingTime ||
+                (body.previousRevision || "") !== (a.rescheduledAt || ""))
+              fail(409,"The confirmed time changed. Refresh and review the meeting.");
+          } else if (a.status !== "requested" && !(a.status==="confirmed" && !a.meetingDate))
+            fail(409,"This request is no longer waiting for confirmation.");
+          const meetingDate = date(body.meetingDate,"Meeting date",true);
+          const meetingTime = str(body.meetingTime,5,"Mountain Time");
+          if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(meetingTime)) fail(400,"Enter a valid Mountain Time.");
+          const localNow = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Denver",dateStyle:"short",timeStyle:"short"}).format(new Date());
+          if (meetingDate+" "+meetingTime <= localNow) fail(400,"Choose a future date and time in Mountain Time.");
+          if (rescheduling && meetingDate === a.meetingDate && meetingTime === a.meetingTime)
+            fail(400,"Choose a different meeting date or time.");
+          const meetingDetails = str(body.meetingDetails,500,"Joining instructions");
+          return {appointment:await put("appointments",{...a,status,meetingDate,meetingTime,meetingDetails,
+            ...(rescheduling ? {rescheduledAt:now()} : {})})};
+        }
+        if ((status === "declined" && a.status !== "requested") || (status === "canceled" && a.status !== "confirmed"))
+          fail(409,"The status changed. Refresh and review the meeting.");
+        return {appointment:await put("appointments",{...a,status})};
+      }
+      case "quoteExtraWork":
+      case "recordExtraApproval":
+      case "draftExtraInvoice": {
+        owner(user);
+        // Store commercial approvals separately from tickets and previews. The
+        // client-facing API and the restricted DB role do not read this kind.
+        // These local changes run under the action dispatcher's write lock.
+        const t = await requireRecord("tickets",body.id);
+        if (t.source !== "portal" || !t.clientId) fail(409,"Use a client portal request.");
+        const c = await requireRecord("clients",t.clientId);
+        if (c.status !== "active") fail(409,"Resume this client before recording or billing extra work.");
+        const quote = (await list("extraWork",t.clientId)).find(q=>q.ticketId===t.id);
+        if (body.action === "quoteExtraWork") {
+          if (["closed","published"].includes(t.status)) fail(409,"Start from an active request.");
+          if (quote?.approvedOn) fail(409,"This quote is already approved. Use a new request for a different fee or scope.");
+          const description = str(body.description,200,"Extra work");
+          const feeCents = body.feeCents;
+          if (!Number.isSafeInteger(feeCents) || feeCents<1 || feeCents>10000000)
+            fail(400,"Enter a fee between $0.01 and $100,000.");
+          if (quote?.description===description && quote.feeCents===feeCents) return {quote};
+          if ((quote?.version || "") !== (body.version || "")) fail(409,"This quote changed. Reopen it before revising.");
+          return {quote:await put("extraWork",{...quote,ticketId:t.id,clientId:t.clientId,
+            description,feeCents,version:randomUUID()})};
+        }
+        if (!quote || quote.version !== body.version) fail(409,"Reopen the request to use the current quote.");
+        if (body.action === "recordExtraApproval") {
+          const approvedOn = date(body.approvedOn,"Date approved",true);
+          const reference = str(body.reference,200,"Private approval reference");
+          if (approvedOn > studioDate()) fail(400,"The approval date cannot be in the future.");
+          if (quote.approvedOn) {
+            if (quote.approvedOn === approvedOn && quote.reference === reference) return {quote};
+            fail(409,"Written approval is already recorded for this quote.");
+          }
+          return {quote:await put("extraWork",{...quote,approvedOn,reference,recordedBy:user.id,recordedAt:now()})};
+        }
+        if (!quote.approvedOn) fail(409,"Record the client’s written approval of the fee before preparing an invoice.");
+        const invoices = (await list("documents",t.clientId)).filter(d=>d.kind==="invoice" && d.extraWorkId===quote.id);
+        const prior = invoices.find(d=>!d.replacementId);
+        if (prior) return {document:prior,created:false};
+        const due = date(body.due,"Due date",true);
+        if (due<studioDate()) fail(400,"Choose a due date that is today or later.");
+        return {created:true,document:await put("documents",{
+          clientId:t.clientId,extraWorkId:quote.id,kind:"invoice",status:"draft",due,
+          number:`INV-${String((await next("invoice"))).padStart(5,"0")}`,
+          lines:[{description:quote.description,quantity:1,unitCents:quote.feeCents}],
+          totalCents:quote.feeCents,issuedAt:null,clientSnapshot:{name:c.name,email:c.email},
+        })};
+      }
+      case "recordCareNotice":
+      case "confirmCareRenewal":
+      case "createCareHandoff": {
+        owner(user);
+        const c = await requireRecord("clients",body.id);
+        const closeout = (await list("careCloseouts",c.id))[0];
+        // A closeout is a private record, not a client status or Stripe update.
+        // Billing and access are intentionally unchanged through these actions.
+        if (body.action === "recordCareNotice") {
+          if (c.status !== "active") fail(409,"Use an active care account.");
+          const noticeOn = date(body.noticeOn,"Notice date",true);
+          const paidThrough = date(body.paidThrough,"Paid-through date",true);
+          if (noticeOn > studioDate()) fail(400,"The notice date cannot be in the future.");
+          if (paidThrough < noticeOn) fail(400,"The paid-through date must be on or after the notice date.");
+          if (closeout?.noticeOn === noticeOn && closeout.paidThrough === paidThrough) return {closeout};
+          if (closeout?.renewal || (closeout && (await list("tasks",c.id)).some(t=>t.sourceCareCloseoutId===closeout.id)))
+            fail(409,"These dates are already linked to a renewal confirmation or handoff.");
+          return {closeout:await put("careCloseouts",{...closeout,clientId:c.id,noticeOn,paidThrough,revision:randomUUID()})};
+        }
+        if (!closeout || body.revision !== closeout.revision) fail(409,"Refresh the client and review the current dates.");
+        if (body.action === "confirmCareRenewal") {
+          const method = option(body.method,["providerScheduled","manualDisabled","noRecurringBilling"]);
+          const reference = str(body.reference,160,"Private confirmation reference");
+          if (closeout.renewal) {
+            if (closeout.renewal.method===method && closeout.renewal.reference===reference) return {closeout};
+            fail(409,"Renewal was already checked for these dates.");
+          }
+          return {closeout:await put("careCloseouts",{...closeout,renewal:{method,reference,by:user.id,at:now()}})};
+        }
+        const task = (await list("tasks",c.id)).find(t=>t.sourceCareCloseoutId===closeout.id);
+        if (task) return {task,created:false};
+        return {task:await put("tasks",{clientId:c.id,sourceCareCloseoutId:closeout.id,
+          title:"Prepare website export and access handoff",due:closeout.paidThrough,status:"todo"}),created:true};
+      }
+      case "recordAgreement": {
+        owner(user);
+        const c = await requireRecord("clients",body.id);
+        const version = str(body.version,100,"Agreement version");
+        const signedOn = date(body.signedOn,"Date signed",true);
+        const reference = str(body.reference,200,"Private file reference");
+        if (/https?:\/\//i.test(reference)) fail(400,"Enter a file name or short reference, not a link.");
+        const depositCents = body.depositCents;
+        if (signedOn > studioDate()) fail(400,"The signature date cannot be in the future.");
+        if (!Number.isSafeInteger(depositCents) || depositCents < 0 || depositCents > 10000000)
+          fail(400,"Enter the agreed deposit between $0 and $100,000.");
+        // Only a private reference is recorded. No file or signature is collected.
+        const existing = (await list("agreements",c.id)).find(a=>a.version.toLowerCase()===version.toLowerCase());
+        if (existing) {
+          if (existing.signedOn!==signedOn || existing.reference!==reference || existing.depositCents!==depositCents)
+            fail(409,"This version already exists. Record a new version for revised terms.");
+          return {agreement:existing};
+        }
+        return {agreement:await put("agreements",{clientId:c.id,version,signedOn,reference,depositCents})};
+      }
+      case "draftAgreementDeposit": {
+        owner(user);
+        const agreement = await requireRecord("agreements",body.id);
+        if (!agreement.depositCents) fail(409,"This agreement does not require a deposit.");
+        const c = await requireRecord("clients",agreement.clientId);
+        if (c.status!=="active") fail(409,"Resume the client before preparing a new deposit.");
+        // The action dispatcher wraps database-only writes in a transaction.
+        // Concurrent retries return the existing draft, not a second invoice.
+        const invoices = (await list("documents",c.id)).filter(d=>d.kind==="invoice" && d.agreementId===agreement.id);
+        const existing = invoices.find(d=>!d.replacementId);
+        if (existing) return {document:existing,created:false};
+        const due = date(body.due,"Due date",true);
+        if (due < studioDate()) fail(400,"Choose a due date that is today or later.");
+        return {created:true,document:await put("documents",{
+          clientId:c.id,agreementId:agreement.id,kind:"invoice",status:"draft",due,
+          number:`INV-${String((await next("invoice"))).padStart(5,"0")}`,
+          lines:[{description:"Website project deposit",quantity:1,unitCents:agreement.depositCents}],
+          totalCents:agreement.depositCents,issuedAt:null,clientSnapshot:{name:c.name,email:c.email},
+        })};
       }
       case "draftInvoice": {
         owner(user);
@@ -541,6 +738,9 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         return (await transaction(async () => {
           const old = body.id ? await requireRecord("documents",body.id) : null;
           if (old && (old.kind !== "invoice" || old.status !== "draft" || old.deliveryHold || old.stripeStartedAt)) fail(409,"Only an unsent draft can be edited.");
+          if ((old?.extraWorkId || old?.agreementId) && (old.clientId!==c.id || lines.length!==1 || lines[0].quantity!==1 ||
+              lines[0].unitCents!==old.totalCents || lines[0].description!==old.lines[0].description))
+            fail(409,"This invoice must match the client, amount and purpose in the written terms. You can edit its due date.");
           const number = old?.number || `INV-${String((await next("invoice"))).padStart(5,"0")}`;
           return {document:(await put("documents",{...old,clientId:c.id,kind:"invoice",number,status:"draft",lines,totalCents,due,issuedAt:null,
             clientSnapshot:{name:c.name,email:c.email}}))};
@@ -557,6 +757,8 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
             lines:d.lines,totalCents:d.totalCents,due:d.due >= studioDate() ? d.due : "",
             issuedAt:null,clientSnapshot:d.clientSnapshot,
             replacesInvoiceId:d.id,replacesInvoiceNumber:d.number,
+            ...(d.extraWorkId ? {extraWorkId:d.extraWorkId} : {}),
+            ...(d.agreementId ? {agreementId:d.agreementId} : {}),
           }) : null;
           const document = await put("documents",{...d,status:"void",voidedAt:now(),voidedBy:user.id,
             voidRequest:null,stripeInvoiceUrl:null,...(replacement ? {replacementId:replacement.id} : {})});
@@ -671,7 +873,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         if (doc.status === "paid") return {paid:true};
         let payment;
         try { payment = await stripe.readInvoice(doc.stripeInvoiceId); }
-        catch { fail(502,"Could not retrieve this invoice from Stripe. Check the account and key."); }
+        catch { fail(502,"Could not check this invoice in the connected Stripe account. This check made no payment changes. Verify the invoice in Stripe before retrying."); }
         await applyStripePayment(doc.id,payment);
         return {paid:(await requireRecord("documents",doc.id)).status === "paid"};
       }

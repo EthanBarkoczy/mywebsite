@@ -62,7 +62,7 @@ p { margin: .4rem 0 0; }
 .card-intro { margin: .45rem 0 1rem; color: var(--muted); }
 .stack { display: grid; gap: .8rem; }
 .inline, .row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .85rem; }
-.row-head > :first-child { min-width: 0; }
+.row-head > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .rows { margin: .8rem 0 0; list-style: none; padding: 0; }
 .rows > li, .entry { border-top: 1px solid var(--border); padding: .8rem 0; }
 .rows > li:last-child { padding-bottom: 0; }
@@ -84,11 +84,9 @@ textarea { min-height: 6rem; resize: vertical; }
 .pill { display: inline-block; border-radius: 1rem; padding: .15rem .6rem; font-size: .76rem; font-weight: 750; color: var(--forest); background: var(--soft); }
 .pill[data-status="requested"], .pill[data-status="waiting"], .pill[data-status="sent"] { background: #f5ebce; color: var(--amber); }
 .pill[data-status="declined"], .pill[data-status="closed"], .pill[data-status="paused"] { background: #eeeae4; color: #4f4b42; }
-.thread summary { cursor: pointer; }
-.thread[open] summary { margin-bottom: .6rem; }
+.request-back { margin: 0 0 .9rem; }
 .thread p.prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 .thread form { margin-top: .8rem; }
-.thread summary::marker { color: var(--forest); }
 
 @media (max-width: 880px) {
   .two-columns, .bill-grid { grid-template-columns: minmax(0, 1fr); }
@@ -141,3 +139,8 @@ textarea { min-height: 6rem; resize: vertical; }
   dialog[open], #view > :first-child { animation:arrive .16s ease-out; }
   @keyframes arrive { from { opacity:.6; transform:translateY(4px); } }
 }
+/* Label the amount independently of the date and payment state. */
+.invoice-amount { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem .65rem; margin-top: .45rem; }
+.invoice-amount span { color: var(--muted); font-size: .9rem; }
+.invoice-amount strong { font-size: 1.16rem; }
+.billing-history-title { margin-top: 1.4rem; }

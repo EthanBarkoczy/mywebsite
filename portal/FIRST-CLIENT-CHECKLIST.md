@@ -10,13 +10,28 @@ creating a client from an inquiry, not an inbound Gmail message.
 
 - Create the account, redeem a single-use invite, and confirm the other
   client and the owner workspace remain out of reach.
+- Open the client workspace, then **Agreements & deposits**. Record the
+  externally signed version, date, private filename and agreed deposit
+  (enter zero if none). Prepare one matching private invoice draft and
+  review the selected invoice in Billing. Nothing is sent or charged.
+  Only the due date may be edited; use separately agreed terms for a
+  new amount. The signed document stays outside the portal.
 - Submit a website request, create a private owner task, and run the review
   and publication steps. The client sees the published outcome, not the task.
+- In Inbox → Request details and actions → Extra work, save a private
+  fixed-price quote, record the client’s written fee approval, then prepare
+  a matching invoice draft. Design sign-off cannot unlock billing. Only the
+  invoice can be shared; the approval reference stays private. Nothing is
+  sent and no payment is taken when the draft is created.
 - Email an invoice after a deliberate mail rejection. The retry reuses the
   same checkout, and only the intended client can open the invoice.
 - Reject an invalid payment signature. Ignore a signed amount mismatch.
   Accept a matching payment, remove the payment button, and make exactly
   one private receipt draft even when deliveries are duplicated.
+- In the owner client workspace, record a website care cancellation notice
+  and paid-through date. Record renewal confirmation only after checking
+  billing separately, review the unsent client confirmation, and add the
+  private handoff task. Access and billing remain unchanged by these controls.
 - Publish the receipt explicitly, then pause the client. Existing access
   and logins stop, while the owner's invoice and receipt history remains.
 

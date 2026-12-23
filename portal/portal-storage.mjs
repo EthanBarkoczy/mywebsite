@@ -18,6 +18,7 @@ function asynchronousSQLite(file) {
     ...Object.fromEntries(["get","list","put","next","limited"].map(name=>[name,(...args)=>run(()=>store[name](...args))])),
     db: {
       get:(sql,...args)=>run(()=>db.prepare(sql).get(...args)),
+      all:(sql,...args)=>run(()=>db.prepare(sql).all(...args)),
       run:(sql,...args)=>run(()=>db.prepare(sql).run(...args))
     },
     async transaction(fn) {
@@ -52,6 +53,7 @@ export async function openPortalStorage(env, injectedPool) {
     ...store,
     db: {
       get:(sql,...args)=>store.first(asPostgresSql(sql),args),
+      all:async (sql,...args)=>(await store.query(asPostgresSql(sql),args)).rows,
       run:(sql,...args)=>store.query(asPostgresSql(sql),args)
     },
     close:()=>injectedPool ? Promise.resolve() : pool.end()

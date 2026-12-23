@@ -95,3 +95,78 @@ test('Today guides the owner to the approved request and keeps waiting work out 
   assert.match(request,/class="request-guide"[\s\S]*?data-command="publishChange"/);
   assert.match(request,/<details class="request-tools"><summary>Request details and actions<\/summary>/);
 });
+
+test('a paid invoice links to its own private draft even in the focused billing view',async()=>{
+  const nodes=new Map(),noop=()=>{};
+  const location={hash:'#billing/invoice',replace(path){assert.fail(path);}};
+  const documents=[
+    {id:'invoice',clientId:'one',kind:'invoice',status:'paid',number:'INV-123'},
+    {id:'wrong-client',clientId:'two',kind:'receipt',invoiceId:'invoice',status:'draft'},
+    {id:'another-invoice',clientId:'one',kind:'receipt',invoiceId:'different',status:'draft'},
+    {id:'correct',clientId:'one',kind:'receipt',invoiceId:'invoice',status:'draft'},
+  ];
+  const sandbox={
+    document:{addEventListener:noop,querySelectorAll:()=>[],querySelector(sel){
+      if(!nodes.has(sel)) nodes.set(sel,{addEventListener:noop,setAttribute:noop});
+      return nodes.get(sel);
+    }},
+    window:{addEventListener:noop},location,
+    async fetch(path){
+      return {ok:true,status:200,async json(){return path==='/api/me'?{user:{role:'owner'}}:{documents};}};
+    },
+  };
+  await runInNewContext(app,sandbox);
+  const markup=()=>nodes.get('#view').innerHTML;
+  assert.match(markup(),/href="#billing\/correct">Review receipt draft/);
+  assert.doesNotMatch(markup(),/href="#billing\/(?:wrong-client|another-invoice)"/);
+  documents[3].status='sent';
+  runInNewContext('render()',sandbox);
+  assert.match(markup(),/href="#billing\/correct">Open receipt/);
+  documents[0].status='sent';
+  runInNewContext('render()',sandbox);
+  assert.doesNotMatch(markup(),/data-invoice-receipt/);
+  documents[0].status='paid';
+  location.hash='#billing/correct';
+  runInNewContext('render()',sandbox);
+  assert.match(markup(),/href="#billing\/invoice">Original invoice INV-123/);
+  location.hash='#billing/wrong-client';
+  runInNewContext('render()',sandbox);
+  assert.doesNotMatch(markup(),/Original invoice INV-123/);
+});
+
+
+test('an uncertain send leads to a focused recovery screen with the original recipient',async()=>{
+  const nodes=new Map(), noop=()=>{};
+  const location={hash:'#billing',replace(path){assert.fail(path);}};
+  const data={
+    clients:[{id:'c1',name:'Fixture',email:'updated@example.test'}],
+    documents:[{id:'held',kind:'invoice',status:'draft',clientId:'c1',number:'INV-123',
+      deliveryHold:true,clientSnapshot:{email:'original@example.test'}}],
+  };
+  const sandbox={
+    document:{addEventListener:noop,querySelectorAll:()=>[],querySelector(sel){
+      if(!nodes.has(sel)) nodes.set(sel,{addEventListener:noop,setAttribute:noop});
+      return nodes.get(sel);
+    }},
+    window:{addEventListener:noop},location,
+    async fetch(path){
+      return {ok:true,status:200,async json(){return path==='/api/me'?{user:{role:'owner'}}:data;}};
+    },
+  };
+  await runInNewContext(app,sandbox);
+  const markup=()=>nodes.get('#view').innerHTML;
+  assert.match(markup(),/href="#billing\/held">Review email delivery/);
+  assert.doesNotMatch(markup(),/data-command="(?:sendDoc|resolveSent|resolveNotSent)"/);
+  location.hash='#billing/held';
+  runInNewContext('render()',sandbox);
+  assert.match(markup(),/Check Gmail Sent before retrying/);
+  assert.match(markup(),/original@example.test/);
+  assert.doesNotMatch(markup(),/updated@example.test|data-command="sendDoc"/);
+  assert.match(markup(),/If you’re not sure, leave it paused/);
+  assert.match(markup(),/data-command="resolveSent"/);
+  assert.match(markup(),/data-command="resolveNotSent"/);
+  data.documents[0].deliveryHold=false;
+  await runInNewContext('load().then(render)',sandbox);
+  assert.doesNotMatch(markup(),/Check Gmail Sent before retrying/);
+  assert.match(markup(),/data-command="sendDoc"/);
+});

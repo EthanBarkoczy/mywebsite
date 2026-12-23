@@ -24,6 +24,14 @@ Use a second browser profile or a private window to sign in as a client while th
 
 ## Walk through it
 
+Once a prospect becomes a client, use **Add client from inquiry** in a manually logged Inbox item. Review their details, then save the record. The inquiry stays private and linked in both directions. This does not create a sign-in link, send email, or close the inquiry.
+
+The owner **Clients** list separates the client record’s status from **Portal access**. Creating a record does not give the client a login. Open the record to create a private setup link, see whether setup is pending or expired, or create a password reset link for a client who can already sign in. Share any generated link privately yourself; the portal does not email it.
+
+An appointment request can list a time range, but it does not book that range. From the owner **Appointments** queue, choose **Set time and confirm**, enter one exact Mountain Time and tell the client how to join. The portal shows the confirmation or cancellation; send any email or calendar invitation separately.
+
+In the owner **Inbox**, use **Log website inquiry** for a message that arrived in the studio mailbox. Paste the subject and relevant message, and optionally add your next action. It stays private even if you organize it under a client. Open requests appear on **Today**; reply in the original email thread and update the status here. This does not sync the mailbox, send a message, or create client access.
+
 1. **Clients:** Create a client with their website, plan and access status. Add a launch checklist, monthly care checklist, both or neither, and optionally generate a private invite, all when you save the client. Copy the invite to share it yourself. It is single-use and expires in 72 hours. Pausing a client revokes access without deleting their records.
 2. **Checklists and inbox:** Open a client to see their private checklist and progress. Add, edit, check off, reopen or remove individual tasks. Monthly care can be added again in a new calendar month; applying an existing template in the same month adds only missing tasks. A client submits a request and follows the thread from their portal. The owner can set its status, reply, or leave a private note. Use **Create checklist task** on a client-linked request to capture private follow-up work. The task and request link back to each other; checking off the task does not close or message the customer. Assign incoming email to a client first.
 3. **Appointments:** Clients propose a time with timezone and describe what they want to discuss. The owner confirms or declines. This is a request queue, not live calendar availability or an automatic calendar event.

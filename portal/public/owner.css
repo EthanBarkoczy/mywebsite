@@ -136,7 +136,8 @@ dialog::backdrop { background: #10251ccc; }
 .invoice-line { display: grid; grid-template-columns: minmax(100px,2.1fr) minmax(52px,.58fr) minmax(80px,1fr) auto; align-items: end; gap: .35rem; }
 .invoice-line button { min-height: 41px; }
 .error { color: var(--warn); font-weight: 650; }
-#notice { position: fixed; bottom: .9rem; right: 1rem; z-index: 4; max-width: min(520px, calc(100vw - 2rem)); border: 1px solid #91b5a0; padding: .7rem .9rem; border-radius: 10px; color: #244432; background: #edf7ec; box-shadow: var(--shadow); }
+/* This status-only toast must not intercept taps on billing controls. */
+#notice { pointer-events: none; position: fixed; bottom: .9rem; right: 1rem; z-index: 4; max-width: min(520px, calc(100vw - 2rem)); border: 1px solid #91b5a0; padding: .7rem .9rem; border-radius: 10px; color: #244432; background: #edf7ec; box-shadow: var(--shadow); }
 #notice.error { border-color: #d6aaa2; color: var(--warn); background: #fff3ee; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .noscript { padding: 1rem; color: var(--warn); background: white; }

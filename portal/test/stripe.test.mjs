@@ -20,6 +20,7 @@ for (const backend of ["SQLite","Postgres","Sync"]) test(backend + ": Email invo
   const customer = "cus_fixture", invoiceId = "in_fixture";
   const hosted = "https://invoice.stripe.com/i/fixture";
   let paymentData;
+  let missingInvoice = false;
   let declineGmail = true;
   async function provider(url, request) {
     const {pathname,hostname} = new URL(url);
@@ -34,7 +35,7 @@ for (const backend of ["SQLite","Postgres","Sync"]) test(backend + ": Email invo
     switch (pathname) {
       case "/v1/account": return Response.json({id:"acct_fixture",charges_enabled:true,payouts_enabled:true});
       case "/v1/customers": return Response.json({id:customer});
-      case "/v1/invoices/in_fixture": return Response.json(paymentData);
+      case "/v1/invoices/in_fixture": return missingInvoice ? Response.json({error:{message:"Fixture not found",type:"invalid_request_error"}},{status:404}) : Response.json(paymentData);
       case "/v1/invoices": return Response.json({id:invoiceId});
       case "/v1/invoiceitems": return Response.json({id:"ii_fixture"});
       case "/v1/invoices/in_fixture/finalize": return Response.json({
@@ -92,6 +93,12 @@ for (const backend of ["SQLite","Postgres","Sync"]) test(backend + ": Email invo
       paymentData = {id:invoiceId,customer,livemode:true,status:"paid",currency:"usd",amount_paid:12500,
         amount_remaining:0,metadata:{cortelis_document:doc.id},status_transitions:{paid_at:Math.floor(Date.now()/1000)}};
       const sync = () => act("syncInvoice",{id:doc.id});
+      missingInvoice = true;
+      const unavailable = await sync();
+      assert.equal(unavailable.status,502);
+      assert.match(unavailable.body.error,/made no payment changes/);
+      assert.equal((await request("/api/data")).body.documents[0].status,"sent");
+      missingInvoice = false;
       for (const patch of [{customer:"wrong"},{amount_paid:1},{livemode:false},{metadata:{}},{status:"open"}]) {
         const valid = paymentData;
         paymentData = {...valid,...patch};

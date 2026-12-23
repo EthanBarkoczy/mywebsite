@@ -8,13 +8,12 @@ const timeFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeS
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const statusLabels = {
   active: 'Active', paused: 'Paused', open: 'Received', inProgress: 'In progress', waiting: 'Waiting on you', review: 'Ready to review', closed: 'Closed', approved: 'Approved', changes: 'Changes requested',
-  requested: 'Requested', confirmed: 'Confirmed', declined: 'Declined', sent: 'Sent', paid: 'Paid',
+  requested: 'Requested', confirmed: 'Confirmed', declined: 'Declined', canceled: 'Canceled', sent: 'Sent', paid: 'Paid',
   published: 'Published', issued: 'Issued', ready: 'Available', overdue: 'Overdue', void: 'Void',
 };
 let user;
 let data;
 let pending = false;
-let expanded = null;
 let loadingError = false;
 
 // Only server-returned, escaped text goes into the templates. Links are separately checked.
@@ -50,13 +49,34 @@ function activityDate(value) {
 function ticketLink(ticket) {
   return '#requests/' + encodeURIComponent(ticket.id);
 }
+function requestRow(item) {
+  return '<li><div class="row-head"><a class="text-link" href="' +
+    escape(ticketLink(item)) + '">' + escape(item.subject) + '</a>' + pill(requestStatus(item)) + '</div></li>';
+}
 function pageTitle(title, summary) {
   return '<header class="page-title"><h1>' + title + '</h1><p>' + summary + '</p></header>';
 }
+function rescheduleLink(item) {
+  return '#requests/reschedule/' + encodeURIComponent(item.id);
+}
+function confirmedSlot(item) {
+  const [hour, minute] = String(item.meetingTime || '').split(':').map(Number);
+  const hasTime = item.meetingDate && Number.isInteger(hour) && Number.isInteger(minute);
+  const time = hasTime ? (hour % 12 || 12) + ':' + String(minute).padStart(2,'0') + (hour < 12 ? ' a.m.' : ' p.m.') : '';
+  return hasTime ? date(item.meetingDate) + ' at ' + time + ' Mountain Time' : '';
+}
 function appointmentRow(item) {
+  const slot = confirmedSlot(item);
+  const summary = item.status === 'requested'
+    ? 'Requested: ' + (item.preferred || 'Flexible timing').replace(/[.!?]+$/, '') + '. This is not booked yet.'
+    : item.status === 'confirmed' ? (slot ? (item.rescheduledAt ? 'Updated confirmed time: ' : 'Confirmed: ') + slot
+      : 'The studio has not posted an exact time. Please check with Flourish before joining.')
+    : item.status === 'canceled' ? 'This meeting will not take place.' : 'Flourish could not confirm this request.';
   return '<li><div class="row-head"><span class="row-heading">' + escape(item.title) +
-    '</span>' + pill(item.status) + '</div><p class="meta">Preferred: ' + escape(item.preferred) +
-    '</p>' + (item.notes ? '<p class="muted">' + escape(item.notes) + '</p>' : '') + '</li>';
+    '</span>' + pill(item.status) + '</div><p class="meta">' + escape(summary) + '</p>' +
+    (item.status==='confirmed' && item.meetingDetails ? '<p><strong>How to join:</strong> ' + escape(item.meetingDetails) + '</p>' : '') +
+    (item.status==='confirmed' ? '<p><a class="text-link" href="' + escape(rescheduleLink(item)) + '">Ask Flourish to change this meeting</a></p>' : '') +
+    (item.notes ? '<p class="muted">Your notes: ' + escape(item.notes) + '</p>' : '') + '</li>';
 }
 function newest(items) {
   return [...items].sort((a, b) => String(b.createdAt || b.issuedAt || '').localeCompare(String(a.createdAt || a.issuedAt || '')));
@@ -70,14 +90,8 @@ function overview() {
     .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
   const recent = newest(data.tickets).slice(0, 4);
   const latestReport = sortedReports()[0];
-  const requestRow = (item) => '<li><div class="row-head"><a class="text-link" href="' +
-    escape(ticketLink(item)) + '">' + escape(item.subject) + '</a>' + pill(requestStatus(item)) + '</div></li>';
   const invoice = outstanding[0];
-  const pay = invoice && invoicePaymentUrl(invoice, 'invoice');
-  const invoiceRow = invoice ? '<li><div class="row-head"><a class="text-link" href="#billing">Invoice ' +
-    escape(invoice.number) + '</a><strong>' + amount(invoice.totalCents) + '</strong></div>' +
-    (invoice.due ? '<p class="meta">Due ' + escape(date(invoice.due)) + '</p>' : '') +
-    (pay ? '<a class="button" href="' + escape(pay) + '" rel="noreferrer">Pay invoice</a>' : '') + '</li>' : '';
+  const invoiceRow = invoice ? invoiceListRow(invoice, 'invoice') : '';
   return '<header class="page-title overview-heading"><div><h1>' + escape(name()) + '</h1>' +
     (site ? '<a class="text-link" href="' + escape(site) + '" target="_blank" rel="noopener noreferrer">Visit your website ↗</a>' : '') +
     '</div><a class="button primary" href="#requests">Request a website change</a></header>' +
@@ -126,12 +140,10 @@ function reviewPanel(ticket) {
     '<button class="button" name="reviewDecision" value="changes" type="submit">Request changes</button></div></form></div>';
 }
 function thread(ticket) {
-  const routed = location.hash === ticketLink(ticket);
   const page = publicWebsite(ticket.page);
   const replies = newest(data.messages.filter((m) => m.ticketId === ticket.id && !m.internal)).reverse();
-  return '<li><details class="thread" data-ticket="' + escape(ticket.id) + '"' + (routed || expanded === ticket.id ? ' open' : '') +
-    '><summary><span class="row-heading">' + escape(ticket.subject) + '</span> ' + pill(requestStatus(ticket)) +
-    '</summary><p class="meta">Opened ' + escape(date(ticket.createdAt)) +
+  return '<article class="card thread"><p>' + pill(requestStatus(ticket)) +
+    '</p><p class="meta">Opened ' + escape(date(ticket.createdAt)) +
     (ticket.requestedBy ? ' · Requested by ' + escape(date(ticket.requestedBy)) : '') + '</p>' +
     (ticket.statusChangedAt ? '<p class="meta">Status updated ' + escape(activityDate(ticket.statusChangedAt)) + '</p>' : '') +
     (page ? '<p><a class="text-link" href="' + escape(page) + '" target="_blank" rel="noopener noreferrer">Related page ↗</a></p>' : '') + '<p class="prose">' + escape(ticket.body) + '</p>' +
@@ -147,9 +159,33 @@ function thread(ticket) {
     (['closed', 'published'].includes(ticket.status) ? '<p class="field-note">This request is complete. Use the new request form if you need more help.</p>' :
       '<form class="stack" data-action="reply" data-id="' + escape(ticket.id) +
       '"><label>Add a reply to ' + escape(ticket.subject) + '<textarea name="body" required maxlength="6000" rows="3"></textarea></label>' +
-      '<div><button class="button" type="submit">Send reply</button></div></form>') + '</details></li>';
+      '<div><button class="button" type="submit">Send reply</button></div></form>') + '</article>';
+}
+function selectedReschedule() {
+  return data.appointments.find((item) => item.status === 'confirmed' && rescheduleLink(item) === location.hash);
+}
+function rescheduleRequest() {
+  const item = selectedReschedule();
+  const back = '<p class="request-back"><a class="text-link" href="#appointments">Back to appointments</a></p>';
+  if (!item) return pageTitle('Meeting unavailable', 'There isn’t a confirmed meeting at this link in your workspace.') + back;
+  return pageTitle('Request a different meeting time', 'This sends a request to Flourish. Your existing meeting stays in place unless Flourish confirms a change.') + back +
+    '<section class="card"><h2>' + escape(item.title) + '</h2><p class="card-intro">' +
+    escape(confirmedSlot(item) || 'Flourish hasn’t posted an exact time.') + '</p>' +
+    '<form class="stack" data-action="newTicket" data-reschedule="true">' +
+    '<label>Proposed date, time, and time zone<textarea name="body" required maxlength="1500" rows="3" placeholder="Example: Jan 5 after 2 p.m. Mountain, or Jan 6 before noon"></textarea></label>' +
+    '<div><button class="button primary" type="submit">Send time-change request</button></div></form></section>';
 }
 function requests() {
+  if (location.hash.startsWith('#requests/reschedule/')) return rescheduleRequest();
+  // Match against the requests already allowed by the server, never fetch
+  // arbitrary IDs from a link. Missing and unavailable links look the same.
+  if (location.hash.startsWith('#requests/')) {
+    const ticket = data.tickets.find((item) => location.hash === ticketLink(item));
+    const back = '<p class="request-back"><a class="text-link" href="#requests">Back to all requests</a></p>';
+    return ticket
+      ? pageTitle(escape(ticket.subject), 'See the current status and conversation for this request.') + back + thread(ticket)
+      : pageTitle('Request unavailable', 'This request isn’t available in your workspace.') + back;
+  }
   return pageTitle('Support requests', 'Send a question or request a change to your website.') +
     '<div class="two-columns"><section class="card"><h2>Start a request</h2><p class="card-intro">Tell us what you need and where it applies.</p>' +
     '<form class="stack" data-action="newTicket"><label>What do you need?<select name="category">' +
@@ -158,24 +194,26 @@ function requests() {
     '<label>Requested date (optional)<input name="requestedBy" type="date"></label><label>Subject<input name="subject" required maxlength="160" placeholder="Example: Update my business hours"></label>' +
     '<label>Details<textarea name="body" required maxlength="6000" rows="5" placeholder="What can we help with?"></textarea></label>' +
     '<div><button class="button primary" type="submit">Submit request</button></div></form></section>' +
-    '<section class="card"><h2>Your requests</h2><p class="card-intro">Open a request to see replies and status.</p>' +
-    (data.tickets.length ? '<ul class="rows">' + newest(data.tickets).map(thread).join('') + '</ul>' :
+    '<section class="card"><h2>Your requests</h2><p class="card-intro">Choose a request to see its conversation and what happens next.</p>' +
+    (data.tickets.length ? '<ul class="rows">' + newest(data.tickets).map(requestRow).join('') + '</ul>' :
       empty('Your support conversations will appear here.')) + '</section></div>';
 }
 function appointments() {
-  return pageTitle('Appointments', 'Ask for a time to talk through work on your site.') +
-    '<div class="two-columns"><section class="card"><h2>Request a meeting</h2><p class="card-intro">This is a request, not a booking. Check here for confirmation from Flourish.</p>' +
+  const request = '<section class="card"><h2>Request a meeting</h2><p class="card-intro">This is a request, not a booking. Check here for confirmation from Flourish.</p>' +
     '<form class="stack" data-action="requestAppointment"><label>What would you like to discuss?<input name="title" required maxlength="160" placeholder="Example: Plans for my new services page"></label>' +
     '<label>Preferred date, time, and time zone<input name="preferred" required maxlength="180" placeholder="Example: Dec 17, 2–4 p.m. Mountain"></label>' +
     '<label>Notes (optional)<textarea name="notes" maxlength="2000" rows="4" placeholder="Share another time that works or what you’d like to cover."></textarea></label>' +
-    '<div><button class="button primary" type="submit">Request appointment</button></div></form></section>' +
-    '<section class="card"><h2>Your appointments</h2><p class="card-intro">View requested, confirmed, and declined meetings.</p>' +
+    '<div><button class="button primary" type="submit">Request appointment</button></div></form></section>';
+  const list = '<section class="card"><h2>Your appointments</h2><p class="card-intro">See what’s confirmed, when to join, and what’s still waiting for a reply.</p>' +
     (data.appointments.length ? '<ul class="rows">' + newest(data.appointments).map(appointmentRow).join('') + '</ul>' :
-      empty('No appointments requested yet.')) + '</section></div>';
+      empty('No appointments requested yet.')) + '</section>';
+  // On phones, show existing meeting details before the form if there are any.
+  return pageTitle('Appointments', 'Ask for a time to talk through work on your site.') +
+    '<div class="two-columns">' + (data.appointments.length ? list + request : request + list) + '</div>';
 }
 // Show the payment action only for issued, unpaid invoices with a Stripe-hosted URL.
 function invoicePaymentUrl(item, kind) {
-  if (kind !== 'invoice' || item.kind !== 'invoice' || item.status !== 'sent' ||
+  if (kind !== 'invoice' || item.kind !== 'invoice' || item.status !== 'sent' || item.paymentPaused ||
       typeof item.stripeInvoiceUrl !== 'string') return '';
   try {
     const url = new URL(item.stripeInvoiceUrl);
@@ -184,27 +222,52 @@ function invoicePaymentUrl(item, kind) {
     return '';
   }
 }
-function documentList(items, kind) {
-  return items.length ? '<ul class="rows">' + newest(items).map((item) => {
-    const pay = invoicePaymentUrl(item, kind);
-    const invoiceNumber = escape(item.number);
-    return '<li><div class="row-head"><span class="row-heading">' + escape(item.number || kind) +
-      '</span><strong>' + amount(item.totalCents) + '</strong></div><div class="inline"><p class="meta">' +
-      escape(item.due && kind === 'invoice' && item.status !== 'paid' ? 'Due ' + date(item.due) : date(item.issuedAt)) +
-      '</p>' + pill(item.status) + '</div>' +
-      (kind === 'invoice' && item.refundedCents > 0 ? '<p class="meta">Refund recorded: ' + amount(item.refundedCents) + '</p>' : '') +
-      '<div class="inline">' +
-      (pay ? '<a class="button primary" href="' + escape(pay) + '" rel="noreferrer" aria-label="Pay invoice ' +
-        invoiceNumber + ' on Stripe">Pay invoice</a>' : '') +
-      '<a class="text-link" href="/document/' + escape(encodeURIComponent(item.id)) +
-      '">View ' + kind + ' ' + invoiceNumber + '</a></div></li>';
-  }).join('') + '</ul>' : empty('No ' + kind + 's yet.');
+// Only link a published receipt back to a matching, client-visible
+// paid invoice. The server still checks access at the document route.
+function receiptInvoiceLink(receipt) {
+  if (receipt.kind !== 'receipt' || !receipt.invoiceId || !receipt.clientId) return '';
+  const original = data.documents.find(doc=>doc.id === receipt.invoiceId &&
+    doc.kind === 'invoice' && doc.status === 'paid' && doc.clientId === receipt.clientId);
+  return original ? '<p class="meta">Original invoice: <a class="text-link" href="/document/' +
+    escape(encodeURIComponent(original.id)) + '">' + escape(original.number || 'View invoice') + '</a></p>' : '';
+}
+function invoiceListRow(item, kind) {
+  const pay = invoicePaymentUrl(item, kind);
+  const invoiceNumber = escape(item.number || kind);
+  const open = kind==='invoice' && item.status==='sent';
+  const valueLabel = kind==='receipt' ? 'Amount paid' :
+    open && !item.paymentPaused ? (pay ? 'Balance shown in Flourish' : 'Amount due') :
+    item.status==='paid' ? 'Originally paid' : 'Invoice total';
+  const timing = item.paymentPaused ? '' : open ? (item.due ? 'Due ' + date(item.due) :
+    pay ? 'See Stripe for the due date' : 'No due date listed') :
+    item.paidOn ? 'Paid ' + date(item.paidOn) : item.issuedAt ? 'Issued ' + date(item.issuedAt) : '';
+  const note = item.paymentPaused ? 'Payment is paused while Flourish reviews this invoice.' :
+    pay ? 'Stripe shows the current amount before you pay. This link is for this invoice only, not recurring billing.' :
+    open ? 'No online payment link. Open the invoice for payment instructions.' : '';
+  return '<li><div class="row-head"><span class="row-heading">' + invoiceNumber + '</span>' +
+    pill(item.paymentPaused ? 'paused' : item.status) + '</div><div class="invoice-amount"><span>' + valueLabel + '</span><strong>' + amount(item.totalCents) +
+    '</strong></div>' + (timing ? '<p class="meta">' + escape(timing) + '</p>' : '') +
+    (note ? '<p class="meta">' + escape(note) + '</p>' : '') +
+    (kind === 'receipt' ? receiptInvoiceLink(item) : '') +
+    (kind === 'invoice' && item.refundedCents > 0 ? '<p class="meta">Refund recorded: ' + amount(item.refundedCents) + '</p>' : '') +
+    '<div class="inline">' +
+    (pay ? '<a class="button primary" href="' + escape(pay) + '" rel="noreferrer" aria-label="Review invoice ' +
+      invoiceNumber + ' on Stripe">Review on Stripe</a>' : '') +
+    '<a class="text-link" href="/document/' + escape(encodeURIComponent(item.id)) +
+    '">View ' + kind + ' ' + invoiceNumber + '</a></div></li>';
+}
+function documentList(items, kind, emptyText = 'No ' + kind + 's yet.') {
+  return items.length ? '<ul class="rows">' + items.map(item=>invoiceListRow(item,kind)).join('') + '</ul>' : empty(emptyText);
 }
 function billing() {
-  const invoices = data.documents.filter((item) => item.kind === 'invoice' && item.status !== 'draft');
-  const receipts = data.documents.filter((item) => item.kind === 'receipt' && item.status !== 'draft');
-  return pageTitle('Invoices &amp; receipts', 'Pay eligible invoices securely on Stripe or open a printable copy of your records.') +
-    '<div class="bill-grid"><section class="card"><p class="eyebrow">Payment requests</p><h2>Invoices</h2>' + documentList(invoices, 'invoice') +
+  const invoices = data.documents.filter(item=>item.kind==='invoice' && item.status!=='draft');
+  const open = invoices.filter(item=>item.status==='sent')
+    .sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999'));
+  const history = newest(invoices.filter(item=>item.status!=='sent'));
+  const receipts = newest(data.documents.filter(item=>item.kind==='receipt' && item.status!=='draft'));
+  return pageTitle('Invoices &amp; receipts', 'See what is due on each invoice. Paying it does not start automatic payments.') +
+    '<div class="bill-grid"><section class="card"><p class="eyebrow">Payment requests</p><h2>Open invoices</h2>' + documentList(open, 'invoice', 'No open invoices.') +
+    '<h3 class="billing-history-title">Invoice history</h3>' + documentList(history,'invoice','No past invoices yet.') +
     '</section><section class="card"><p class="eyebrow">Payment records</p><h2>Receipts</h2>' + documentList(receipts, 'receipt') + '</section></div>';
 }
 
@@ -224,14 +287,6 @@ function render(focus = false) {
   view.innerHTML = {overview, requests, appointments, billing, care}[key]();
   view.setAttribute('aria-busy', 'false');
   const heading = view.querySelector('h1');
-  if (focus && key === 'requests' && location.hash.includes('/')) {
-    const thread = [...view.querySelectorAll('details[data-ticket]')].find((item) =>
-      location.hash === ticketLink({id: item.dataset.ticket}));
-    if (thread) {
-      thread.querySelector('summary').focus();
-      return;
-    }
-  }
   if (heading && focus) {
     heading.tabIndex = -1;
     heading.focus();
@@ -270,7 +325,7 @@ async function start() {
       return;
     }
     await refresh();
-    render();
+    render(location.hash.startsWith('#requests/'));
   } catch {
     loadingError = true;
     view.innerHTML = empty('Your workspace could not be loaded.') + '<p><button class="button" type="button" id="try-again">Try again</button></p>';
@@ -285,12 +340,6 @@ view.addEventListener('click', (event) => {
     start();
   }
 });
-view.addEventListener('toggle', (event) => {
-  const details = event.target;
-  if (!details.matches('details[data-ticket]')) return;
-  if (details.open) expanded = details.dataset.ticket;
-  else if (expanded === details.dataset.ticket) expanded = null;
-}, true);
 document.querySelector('.skip').addEventListener('click', (event) => {
   // Keep the active view hash while letting keyboard users jump into the content.
   event.preventDefault();
@@ -314,6 +363,15 @@ view.addEventListener('submit', async (event) => {
     showNotice('Please fill in the required fields before sending.', true);
     return;
   }
+  // A change request is a normal support ticket, not a schedule mutation.
+  if (form.dataset.reschedule) {
+    const item = selectedReschedule();
+    if (!item) return showNotice('This meeting is no longer available here.', true);
+    payload.category = 'question';
+    payload.subject = ('Change meeting time: ' + item.title).slice(0, 160);
+    payload.body = 'Meeting: ' + item.title + '\nCurrent time: ' +
+      (confirmedSlot(item) || 'No exact time posted') + '\n\nProposed time(s): ' + payload.body;
+  }
   if (form.dataset.id) payload.id = form.dataset.id;
   showNotice('');
   pending = true;
@@ -325,18 +383,11 @@ view.addEventListener('submit', async (event) => {
     saved = true;
     // Clear the form only once the server accepts the action, even if the refresh fails.
     form.reset();
-    if (action === 'reply' || action === 'decideReview') expanded = payload.id;
-    if (action === 'newTicket' && result.ticket?.id) expanded = result.ticket.id;
     await refresh();
-    render();
-    if (action === 'reply' || action === 'decideReview') {
-      const selector = '[data-ticket="' + CSS.escape(payload.id) + '"] summary';
-      view.querySelector(selector)?.focus();
-    } else {
-      view.querySelector('.page-title h1')?.setAttribute('tabindex', '-1');
-      view.querySelector('.page-title h1')?.focus();
-    }
-    showNotice({ newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
+    if (action === 'newTicket' && result.ticket?.id && current() === 'requests')
+      history.pushState(null, '', ticketLink(result.ticket));
+    render(true);
+    showNotice(form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
   } catch (err) {
     showNotice(saved ? 'Saved, but the workspace could not refresh. Reload to see the update.' :
       err instanceof SyntaxError || err instanceof TypeError ? 'Could not reach the portal. Please try again.' : err.message, true);
