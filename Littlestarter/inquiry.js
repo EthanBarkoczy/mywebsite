@@ -7,22 +7,34 @@
     const heading = document.querySelector('#draft-heading');
     const text = document.querySelector('#draft-text');
     const open = document.querySelector('#draft-open');
-    const copy = document.querySelector('#draft-copy');
     const exampleNote = document.querySelector('#inquiry-example');
     const draftRecipient = document.querySelector('#draft-recipient');
     const detailsLabel = document.querySelector('#inquiry-details-label');
     const detailsHint = document.querySelector('#inquiry-details-hint');
     const draftSubject = document.querySelector('#draft-subject');
-    const status = document.querySelector('#draft-status');
+    // Each copy control writes exactly the adjacent, visible field.
+    const copyFields = [
+        ['#draft-copy-recipient', draftRecipient, '#draft-recipient-status', 'Address'],
+        ['#draft-copy-subject', draftSubject, '#draft-subject-status', 'Subject'],
+        ['#draft-copy', text, '#draft-status', 'Message'],
+    ].map(([button, field, region, label]) => ({
+        button: document.querySelector(button), field, region: document.querySelector(region), label,
+    }));
+    let draftRevision = 0;
+    const resetCopyFeedback = () => {
+        draftRevision++;
+        for (const { region } of copyFields) region.textContent = '';
+    };
     const services = {
         design: 'Website design or redesign', build: 'Build a website',
-        care: 'Website maintenance', unsure: 'Website inquiry',
+        care: 'Website maintenance', 'one-update': 'One-time website update', unsure: 'Website inquiry',
     };
     // Keep these prompts short, and don't replace anything a visitor has typed.
     const prompts = {
         design: ['What should work better on your website?', 'For example: make services easier to find or get more people to request an estimate.'],
         build: ['What should customers be able to do on the new site?', 'For example: see your services, get directions, or request an appointment.'],
         care: ['What needs to be updated or maintained?', 'For example: update hours, replace photos, or fix something that stopped working.'],
+        'one-update': ['What would you like changed this time?', 'Tell me the page and what should change, like the new hours or which photo to replace. No login details needed.'],
         unsure: ['What would you like help with?', 'A sentence or two is enough. Tell me what’s hard for customers right now.'],
     };
     const updatePrompt = () => {
@@ -47,8 +59,7 @@
         exampleNote.hidden = false;
     }
     const mailto = directEmail.getAttribute('href');
-    draftRecipient.href = mailto;
-    draftRecipient.textContent = directEmail.textContent;
+    draftRecipient.value = directEmail.textContent.trim();
     const clean = (value, max) => value.trim().slice(0, max).toWellFormed();
     form.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -72,27 +83,36 @@
         ].join('\r\n');
         // Populate a plain-text display and encode each mailto component.
         // The recipient is the same fixed address used by the contact card.
-        draftSubject.textContent = subject;
+        draftSubject.value = subject;
         text.value = body;
         open.href = mailto + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
         draft.hidden = false;
-        status.textContent = '';
+        resetCopyFeedback();
         heading.focus();
     });
     form.addEventListener('input', () => {
         updatePrompt();
         form.elements.details.setCustomValidity('');
+        resetCopyFeedback();
         draft.hidden = true; // Re-prepare after editing so the email never uses stale text.
     });
-    copy.addEventListener('click', async () => {
-        try {
-            await navigator.clipboard.writeText(text.value);
-            status.textContent = 'Draft copied.';
-        } catch {
-            text.focus();
-            text.select();
-            status.textContent = 'Draft selected. Use your device’s Copy command.';
-        }
-    });
+    for (const { button, field, region, label } of copyFields) {
+        button.addEventListener('click', async () => {
+            if (draft.hidden) return;
+            const revision = draftRevision;
+            region.textContent = '';
+            try {
+                // Write directly from the click so mobile browsers retain user activation.
+                await navigator.clipboard.writeText(field.value);
+                if (revision === draftRevision) region.textContent = label + ' copied.';
+            } catch {
+                // Don't select a stale field if the visitor edited or rebuilt the draft.
+                if (revision !== draftRevision) return;
+                field.focus();
+                field.select();
+                region.textContent = label + ' selected. Use your device’s Copy command.';
+            }
+        });
+    }
     form.hidden = false;
 })();

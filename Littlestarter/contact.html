@@ -100,6 +100,7 @@
                             <option value="design">Website design or redesign</option>
                             <option value="build">Build a website</option>
                             <option value="care">Help maintaining a website</option>
+                            <option value="one-update">A one-time website update</option>
                             <option value="unsure" selected>Not sure yet</option>
                         </select>
                         <label for="inquiry-name">Business name (optional)</label>
@@ -116,15 +117,38 @@
                 </form>
                 <div id="inquiry-draft" hidden>
                     <h3 id="draft-heading" tabindex="-1">Your draft is ready</h3>
-                    <p>Open it in your email app, or copy the text into an email to <a id="draft-recipient"></a>.</p>
-                    <p><strong>Subject:</strong> <span id="draft-subject"></span></p>
-                    <label for="draft-text">Draft text</label>
-                    <textarea id="draft-text" rows="8" readonly></textarea>
+                    <p>Nothing has been sent. Review the draft and send it when you're ready.</p>
                     <div class="inquiry-actions">
                         <a id="draft-open" class="button-link">Open in email app</a>
-                        <button id="draft-copy" type="button">Copy draft text</button>
                     </div>
-                    <p id="draft-status" role="status"></p>
+                    <!-- Webmail users can paste each field into a new message. Keeping
+                         fields read-only also allows manual copying if clipboard access fails. -->
+                    <h4>Using email in your browser?</h4>
+                    <p>Open a new message in your email inbox and copy each field below.</p>
+                    <div class="draft-field">
+                        <div class="draft-field-heading">
+                            <label for="draft-recipient">To</label>
+                            <button id="draft-copy-recipient" type="button">Copy address</button>
+                        </div>
+                        <input id="draft-recipient" readonly type="text">
+                        <p id="draft-recipient-status" class="draft-copy-status" role="status"></p>
+                    </div>
+                    <div class="draft-field">
+                        <div class="draft-field-heading">
+                            <label for="draft-subject">Subject</label>
+                            <button id="draft-copy-subject" type="button">Copy subject</button>
+                        </div>
+                        <input id="draft-subject" readonly type="text">
+                        <p id="draft-subject-status" class="draft-copy-status" role="status"></p>
+                    </div>
+                    <div class="draft-field">
+                        <div class="draft-field-heading">
+                            <label for="draft-text">Message</label>
+                            <button id="draft-copy" type="button">Copy message</button>
+                        </div>
+                        <textarea id="draft-text" rows="8" readonly></textarea>
+                        <p id="draft-status" class="draft-copy-status" role="status"></p>
+                    </div>
                 </div>
             </div>
         </section>

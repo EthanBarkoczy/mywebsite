@@ -559,3 +559,12 @@ footer p {
         gap: .15rem .7rem;
     }
 }
+
+/* This link leaves the fictional preview for Flourish's real inquiry page. */
+.studio-inquiry-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block-start: .35rem;
+    font-weight: 650;
+}

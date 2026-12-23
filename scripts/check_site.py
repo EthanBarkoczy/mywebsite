@@ -102,16 +102,22 @@ def main():
             continue
         destinations = []
         for number, links in enumerate(page.example_cards, 1):
-            if len(links) != 2 or not links[0] or links[0] != links[1]:
-                errors.append(f"{name}: card {number}'s photo and text links must have the same destination")
-            else:
-                destinations.append(links[0])
-        if len(destinations) != len(set(destinations)):
+            if len(links) not in (2, 3) or not links[0] or links[0] != links[1]:
+                errors.append(f"{name}: card {number}'s photo and Explore links must have the same destination")
+                continue
+            if len(links) == 3:
+                # Extra links must open a real demo page in that same concept folder.
+                demo = links[2]
+                if (not demo or demo == links[0] or Path(demo).parent != Path(links[0]).parent
+                        or Path(demo).suffix != ".html"):
+                    errors.append(f"{name}: card {number}'s optional demo link must open a different page in its concept")
+            destinations.append(tuple(links))
+        if len(destinations) != len({links[0] for links in destinations}):
             errors.append(f"{name}: more than one card points at the same concept")
         galleries[name] = destinations
 
     if len(galleries) == 2 and galleries["index.html"] != galleries["examples.html"]:
-        errors.append("Home and Examples list different concepts or use a different order")
+        errors.append("Home and Examples list different concept or demo destinations, or use a different order")
 
     for error in errors:
         print(error)

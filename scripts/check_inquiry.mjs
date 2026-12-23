@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const source=new URL('../Littlestarter/',import.meta.url);
+const read=name=>readFileSync(new URL(name,source),'utf8');
+const code=read('inquiry.js');
+const email='flourishwebstudio@gmail.com';
+function setup(search, clipboard) {
+    const f=()=>({value:'',hidden:true,handlers:{},focus(){this.focused=true;},select(){this.selected=true;},
+        addEventListener(key,fn){this.handlers[key]=fn;}});
+    const details={value:'',setCustomValidity(s){this.validation=s;},reportValidity(){this.reported=true;}};
+    const form={...f(),elements:{service:{value:'unsure'},business:{value:''},site:{value:''},timing:{value:''},details}};
+    const draft=f(), heading=f(), text=f(), open=f(), copy=f(), status=f(), example=f(), recipient=f(), label=f(), hint=f(), subject=f(), copyAddress=f(), copySubject=f(), addressStatus=f(), subjectStatus=f();
+    const selectors={
+        '#inquiry-form':form,'#contact-section a[href^="mailto:"]':{getAttribute:()=> 'mailto:'+email,textContent:email},
+        '#inquiry-details-label':label,'#inquiry-details-hint':hint,'#draft-subject':subject,
+        '#inquiry-draft':draft,'#draft-heading':heading,'#draft-text':text,
+        '#draft-copy-recipient':copyAddress,'#draft-copy-subject':copySubject,
+        '#draft-recipient-status':addressStatus,'#draft-subject-status':subjectStatus,
+        '#inquiry-example':example,'#draft-recipient':recipient,'#draft-open':open,'#draft-copy':copy,'#draft-status':status,
+    };
+    runInNewContext(code,{document:{querySelector:s=>selectors[s]},location:{search},URLSearchParams,navigator:{clipboard}});
+    return {form,draft,heading,text,open,copy,status,details,example,recipient,label,hint,subject,copyAddress,copySubject,addressStatus,subjectStatus, submit:()=> {
+        let prevented=false;form.handlers.submit({preventDefault(){prevented=true;}});assert.equal(prevented,true);
+    }};
+}
+test('visitor follows a service link and prepares an unsent email with encoded text',()=>{
+    const x=setup('?interest=care');
+    assert.equal(x.form.hidden,false);
+    assert.equal(x.form.elements.service.value,'care');
+    x.form.elements.business.value='Maple & Pine';
+    x.details.value='Can you help with hours? &bcc=other@example.test';
+    x.submit();
+    assert.equal(x.draft.hidden,false);
+    assert.equal(x.heading.focused,true);
+    const mail=new URL(x.open.href);
+    assert.equal(mail.pathname,email);
+    assert.equal(x.recipient.value,email);
+    assert.equal(mail.searchParams.get('subject'),'Website maintenance');
+    assert.equal(mail.searchParams.get('body'),x.text.value);
+    assert.equal(mail.searchParams.has('bcc'),false);
+    assert.match(x.text.value,/Business: Maple & Pine/);
+    assert.doesNotMatch(x.text.value,/Current website:|Target timing:/);
+    x.form.handlers.input();
+    assert.equal(x.draft.hidden,true);
+});
+test('unknown interest is ignored and whitespace-only content is rejected',()=>{
+    const x=setup('?interest=constructor&example=__proto__');
+    assert.equal(x.example.hidden,true);
+    assert.equal(x.form.elements.service.value,'unsure');
+    x.details.value='   ';
+    x.submit();
+    assert.equal(x.draft.hidden,true);
+    assert.equal(x.details.reported,true);
+    x.form.handlers.input();
+    assert.equal(x.details.validation,'');
+});
+test('copy uses the current displayed recipient, subject and message',async()=>{
+    const copied=[];
+    const x=setup('?interest=one-update&recipient=ignored@example.test',{writeText:async s=>{copied.push(s);}});
+    x.details.value='Please call to discuss.';
+    x.submit();
+    await x.copyAddress.handlers.click();
+    await x.copySubject.handlers.click();
+    await x.copy.handlers.click();
+    assert.deepEqual(copied,[email,'One-time website update',x.text.value]);
+    assert.equal(x.addressStatus.textContent,'Address copied.');
+    assert.equal(x.subjectStatus.textContent,'Subject copied.');
+    assert.equal(x.status.textContent,'Message copied.');
+    x.form.elements.service.value='build';
+    x.form.handlers.input();
+    assert.equal(x.draft.hidden,true);
+    assert.equal(x.addressStatus.textContent,'');
+    await x.copy.handlers.click();
+    assert.equal(copied.length,3);
+    x.submit();
+    await x.copySubject.handlers.click();
+    assert.equal(copied.at(-1),'Build a website');
+});
+
+test('missing or rejected clipboard access selects only the correct read-only field',async()=>{
+    for (const clipboard of [undefined,{writeText:async ()=>{throw new Error('denied');}}]) {
+        for(const [button,field,status,label] of [
+            ['copyAddress','recipient','addressStatus','Address'],
+            ['copySubject','subject','subjectStatus','Subject'],
+            ['copy','text','status','Message'],
+        ]) {
+            const x=setup('',clipboard);
+            x.details.value='Please call to discuss.';
+            x.submit();
+            await x[button].handlers.click();
+            assert.equal(x[field].focused,true);
+            assert.equal(x[field].selected,true);
+            assert.match(x[status].textContent,new RegExp(label+' selected.*Copy command'));
+            for (const other of ['recipient','subject','text'].filter(n=>n!==field)) assert.equal(x[other].selected,undefined);
+        }
+    }
+});
+
+test('late clipboard rejection after edits does not select or show stale feedback',async()=>{
+    let reject;
+    const x=setup('',{writeText:()=>new Promise((_,r)=>{reject=r;})});
+    x.details.value='Original draft.';
+    x.submit();
+    const pending=x.copy.handlers.click();
+    x.details.value='Changed draft.';
+    x.form.handlers.input();
+    x.submit();
+    reject(new Error('denied'));
+    await pending;
+    assert.equal(x.status.textContent,'');
+    assert.equal(x.text.selected,undefined);
+    assert.match(x.text.value,/Changed draft/);
+});
+test('all three service links enter the inquiry and no-script email and phone remain',()=>{
+    for(const service of ['design','build','care'])
+        assert.ok(read('services.html').includes('contact.html?interest='+service+'#project-inquiry'));
+    const contact=read('contact.html');
+    assert.match(contact,/<form id="inquiry-form"[^>]+ hidden>/);
+    for(const s of ['id="project-inquiry"','href="mailto:','href="tel:']) assert.ok(contact.includes(s));
+});
+
+test('each demo deep-links to a tailored draft for the new inbox',()=>{
+    for(const [slug,label] of Object.entries({hedge:'Hedge Company',roofing:'Red Rim Roofing',landscaping:'Juniper & Gravel'})) {
+        assert.ok(read('examples/'+slug+'/index.html').includes('contact.html?interest=design&amp;example='+slug+'#project-inquiry'));
+        const x=setup('?interest=design&example='+slug+'&recipient=wrong@example.test');
+        assert.equal(x.example.hidden,false);
+        assert.equal(x.example.textContent,'Example you liked: '+label);
+        x.details.value='I want a site like this.';
+        x.submit();
+        assert.equal(new URL(x.open.href).pathname,email);
+        assert.ok(x.text.value.includes('Flourish example I liked: '+label));
+    }
+    for(const page of ['contact.html','index.html']) {
+        assert.ok(read(page).includes('mailto:'+email));
+        assert.ok(!read(page).includes('cortelisstudios@gmail.com'));
+    }
+});
+
+test('guidance changes by service without replacing the visitor’s details',()=>{
+    const x=setup('?interest=care');
+    assert.match(x.label.textContent,/updated or maintained/);
+    assert.match(x.hint.textContent,/hours/);
+    x.details.value='Please help our customers find our menu.';
+    x.form.elements.service.value='build';
+    x.form.elements.timing.value='Before spring opening';
+    x.form.handlers.input();
+    assert.match(x.label.textContent,/customers.*new site/);
+    assert.equal(x.details.value,'Please help our customers find our menu.');
+    x.submit();
+    assert.equal(x.subject.value,'Build a website');
+    assert.match(new URL(x.open.href).searchParams.get('body'),/Target timing: Before spring opening/);
+    assert.ok(read('services.html').includes('contact.html?interest=unsure#project-inquiry'));
+    assert.ok(read('contact.html').includes('aria-describedby="inquiry-details-hint"'));
+});
+
+test('service cards send each starting point to its matching inquiry',()=>{
+    const html=read('services.html');
+    const cards=[...html.matchAll(/<article class="service-card">([\s\S]*?)<\/article>/g)].map(match=>match[1]);
+    assert.equal(cards.length,3);
+    for(const [i,interest,example] of [[0,'build','roofing'],[1,'design','hedge'],[2,'care',null]]) {
+        assert.ok(cards[i].includes('href="contact.html?interest='+interest+'#project-inquiry"'));
+        if(example) assert.ok(cards[i].includes('href="examples/'+example+'/index.html"'));
+    }
+    assert.ok(html.includes('href="contact.html?interest=unsure#project-inquiry"'));
+});
+
+test('one-time updates have their own draft without changing the inbox or ongoing care',()=>{
+    const x=setup('?interest=one-update&to=ignored@example.test');
+    assert.match(x.label.textContent,/changed this time/);
+    assert.match(x.hint.textContent,/No login details needed/);
+    x.details.value='Please change Saturday hours on the Contact page.';
+    x.submit();
+    const draft=new URL(x.open.href);
+    assert.equal(draft.pathname,email);
+    assert.equal(draft.searchParams.get('subject'),'One-time website update');
+    assert.match(draft.searchParams.get('body'),/Saturday hours on the Contact page/);
+    assert.ok(read('services.html').includes('contact.html?interest=one-update#project-inquiry'));
+    assert.ok(read('contact.html').includes('option value="one-update"'));
+    assert.equal(setup('?interest=care').form.elements.service.value,'care');
+});
+
+test('both galleries jump to working concept demos and every concept page returns to the matching inquiry',()=>{
+    const projects={
+        hedge:{demo:'booking.html',pages:['index.html','about.html','bullion.html','faq.html','visit.html','booking.html','owner.html']},
+        roofing:{demo:'estimate.html',pages:['index.html','about.html','services.html','estimate.html']},
+        landscaping:{demo:'consultation.html',pages:['index.html','about.html','services.html','consultation.html']},
+    };
+    for(const [slug,{demo,pages}] of Object.entries(projects)){
+        for(const gallery of ['index.html','examples.html'])
+            assert.ok(read(gallery).includes('class="example-demo-link" href="examples/'+slug+'/'+demo+'"'));
+        for(const page of pages){
+            const source=read('examples/'+slug+'/'+page);
+            const strip=source.match(/<aside class="concept(?:-bar)?">([\s\S]*?)<\/aside>/)?.[1];
+            assert.ok(strip?.includes('href="../../examples.html"'));
+            assert.ok(strip?.includes('href="../../contact.html?interest=design&amp;example='+slug+'#project-inquiry"'));
+        }
+        const source=read('examples/'+slug+'/'+demo);
+        assert.equal((source.match(/Ask Flourish about a site like this/g)||[]).length,2);
+    }
+});

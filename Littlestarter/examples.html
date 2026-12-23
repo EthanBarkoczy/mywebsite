@@ -67,13 +67,13 @@
                 <h1 id="examples-heading">Examples</h1>
                 <p>Take a look around three websites for different kinds of Grand Valley businesses. Each is a multi-page concept, not a client project or a live service.</p>
             </div>
-            <!-- ADD A CONCEPT: duplicate one complete article, then update both links,
+            <!-- ADD A CONCEPT: duplicate one complete article, then update the links,
                  the image path and alt text, the project label, title, and description.
                  See the repo README for a copyable card and the full workflow. -->
             <div class="example-grid">
-                <!-- Card anatomy: linked photo, category, project name, summary, text link.
-                     Both links go to the same concept homepage. Use descriptive alt text for
-                     the photo and a project-specific aria-label for each link. -->
+                <!-- Card anatomy: linked photo, category, project name, summary, actions.
+                     The photo and Explore link go to the concept home; an optional third
+                     link opens the actual interactive demo. Use distinctive link text. -->
                 <article class="example-card">
                     <a class="example-preview" href="examples/hedge/index.html" aria-label="Explore Hedge Company">
                         <img src="examples/hedge/bullion.webp" alt="Gold and silver bullion arranged on dark stone" decoding="async">
@@ -82,7 +82,10 @@
                         <p class="example-label">Unofficial redesign · Precious metals</p>
                         <h3>Hedge Company</h3>
                         <p>Guide customers from product information to a visit. Try requesting an appointment, then manage it in the owner dashboard.</p>
-                        <a class="example-link" href="examples/hedge/index.html" aria-label="Open Hedge Company concept">Explore concept</a>
+                        <div class="example-actions">
+                            <a class="example-link" href="examples/hedge/index.html" aria-label="Open Hedge Company concept">Explore concept</a>
+                            <a class="example-demo-link" href="examples/hedge/booking.html">Try the appointment demo</a>
+                        </div>
                     </div>
                 </article>
                 <article class="example-card">
@@ -93,7 +96,10 @@
                         <p class="example-label">Fictional concept · Home services</p>
                         <h3>Red Rim Roofing</h3>
                         <p>Help homeowners choose between repair and replacement and show what an online estimate request could look like.</p>
-                        <a class="example-link" href="examples/roofing/index.html" aria-label="Open Red Rim Roofing concept">Explore concept</a>
+                        <div class="example-actions">
+                            <a class="example-link" href="examples/roofing/index.html" aria-label="Open Red Rim Roofing concept">Explore concept</a>
+                            <a class="example-demo-link" href="examples/roofing/estimate.html">Try the estimate demo</a>
+                        </div>
                     </div>
                 </article>
                 <article class="example-card">
@@ -104,7 +110,10 @@
                         <p class="example-label">Fictional concept · Outdoor living</p>
                         <h3>Juniper &amp; Gravel</h3>
                         <p>Show how a landscaper can explain low-water design, share sample projects, and guide visitors toward a consultation.</p>
-                        <a class="example-link" href="examples/landscaping/index.html" aria-label="Open Juniper &amp; Gravel concept">Explore concept</a>
+                        <div class="example-actions">
+                            <a class="example-link" href="examples/landscaping/index.html" aria-label="Open Juniper &amp; Gravel concept">Explore concept</a>
+                            <a class="example-demo-link" href="examples/landscaping/consultation.html">Try the project planner</a>
+                        </div>
                     </div>
                 </article>
             </div>

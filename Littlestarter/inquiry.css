@@ -16,10 +16,16 @@
 .inquiry-prepare { font: inherit; cursor: pointer; }
 #inquiry-draft { margin-block: 1.5rem; padding-top: 1rem; border-top: 1px solid #aba7ad; }
 .inquiry-actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
-#draft-copy {
-    font: inherit; cursor: pointer; padding: .6rem .85rem;
+.draft-field { margin-block: .85rem; }
+.draft-field-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .35rem; margin-bottom: .35rem; }
+.draft-field button {
+    font: inherit; cursor: pointer; min-height: 44px; padding: .5rem .75rem;
     color: #19191d; background: #fff; border: 1px solid #737378; border-radius: .4rem;
 }
+
+.draft-field :is(input, textarea) { margin-bottom: 0; }
+.draft-copy-status { margin: .25rem 0 0; color: #484453; overflow-wrap: anywhere; }
+.draft-copy-status:empty { margin: 0; }
 
 .inquiry-example { border-inline-start: .2rem solid #534275; padding-inline-start: .75rem; }
 

@@ -662,3 +662,12 @@ nav a[aria-current="page"] {
         grid-template-columns: 1fr;
     }
 }
+
+/* This link leaves the fictional preview for Flourish's real inquiry page. */
+.studio-inquiry-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block-start: .35rem;
+    font-weight: 650;
+}

@@ -36,9 +36,9 @@ The three concept sites are self-contained. Each has its own HTML, CSS, menu cod
 
 **To edit an existing concept**, open its folder and change the page you want, such as `examples/hedge/about.html`. Edit its local stylesheet for its appearance. To update what visitors see *before* clicking into it, find that project's name inside `.example-grid` in both `Littlestarter/index.html` and `Littlestarter/examples.html`.
 
-**To add a concept**, create a lowercase folder like `Littlestarter/examples/coffee-shop/`. A good starting point is a copy of a fictional site's Home, About, and Services pages and that site's stylesheet and menu script. Rename the business and page titles, replace the copied words and imagery, and remove links to any pages you aren't keeping. Keep a visible concept label and the link back to `../../examples.html`. Use only imagery you own or have permission to use. For the gallery, aim for a wide, optimized WebP with enough margin for a little cropping.
+**To add a concept**, create a lowercase folder like `Littlestarter/examples/coffee-shop/`. A good starting point is a copy of a fictional site's Home, About, and Services pages and that site's stylesheet and menu script. Rename the business and page titles, replace the copied words and imagery, and remove links to any pages you aren't keeping. Keep a visible concept label and the link back to `../../examples.html`. If the concept has an inquiry route, add its lowercase slug and display name to the allowed example list in `Littlestarter/inquiry.js`, then mirror the studio inquiry link in its concept strip on each page. That link carries only the fixed slug, not any demo form details. Use only imagery you own or have permission to use. For the gallery, aim for a wide, optimized WebP with enough margin for a little cropping.
 
-Add one complete article inside `.example-grid` in **both** Flourish Web Studio pages. Each card has **two** links, the photo and the text. Update both:
+Add one complete article inside `.example-grid` in **both** Flourish Web Studio pages. Each card has two links to the concept homepage (photo and Explore), plus an optional direct link to a working demo within the same folder. Update all applicable links:
 
 ~~~html
 <article class="example-card">
@@ -52,8 +52,11 @@ Add one complete article inside `.example-grid` in **both** Flourish Web Studio 
         <p class="example-label">Fictional concept · Food and drink</p>
         <h3>Mesa Coffee</h3>
         <p>A concept that helps visitors find the menu, hours, and location.</p>
-        <a class="example-link" href="examples/coffee-shop/index.html"
-           aria-label="Open Mesa Coffee concept">Explore concept</a>
+        <div class="example-actions">
+            <a class="example-link" href="examples/coffee-shop/index.html"
+               aria-label="Open Mesa Coffee concept">Explore concept</a>
+            <!-- If you build an actual interactive demo, add an example-demo-link here. -->
+        </div>
     </div>
 </article>
 ~~~
