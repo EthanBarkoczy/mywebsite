@@ -86,10 +86,19 @@ async function api(path,body) {
 // Client details get their own hash route, so refresh and Back work naturally.
 function currentHash() { return inSet(location.hash.slice(1).split('/')[0],Object.keys(labels)) || 'overview'; }
 function clientDetailId() {
-  const raw = location.hash.match(/^#clients\/([^/]+)$/)?.[1];
+  const raw = location.hash.match(/^#clients\/([^/]+)(?:\/closeout)?$/)?.[1];
   try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
 }
 function clientHref(id) { return '#clients/'+encodeURIComponent(id); }
+function closeoutHref(id) { return clientHref(id)+'/closeout'; }
+function closeoutRoute() { return /^#clients\/[^/]+\/closeout$/.test(location.hash); }
+function focusCloseoutRoute() {
+  if (!closeoutRoute() || !client(clientDetailId())) return false;
+  const heading=$('#care-closeout-heading');
+  if (!heading) return false;
+  heading.focus();
+  return true;
+}
 function ticketHref(id) { return '#inbox/'+encodeURIComponent(id); }
 function ticketRouteId() {
   const raw = location.hash.match(/^#inbox\/([^/]+)$/)?.[1];
@@ -179,7 +188,10 @@ function overview() {
       ready.push({...item, action:needsReply && !ticket.manualInquiry && ticket.status !== 'review' ? 'Read and reply' : next.label});
   }
   const byDue = (a,b) => (a.due || '9999').localeCompare(b.due || '9999');
-  const remaining = tasks.filter(task=>task.status !== 'done').sort(byDue);
+  const closeouts = careCloseoutQueue(today);
+  // One guided closeout row takes the place of its linked handoff task in
+  // Today; the task itself remains in the client's checklist and Website work.
+  const remaining = tasks.filter(task=>task.status !== 'done' && !closeouts.handoffs.has(task.id)).sort(byDue);
   const taskItem = task => ({title:task.title,detail:cname(task.clientId)+(task.due ? ' · Due '+fmtDate(task.due) : ''),
     href:clientHref(task.clientId),action:task.status === 'doing' ? 'Continue work' : 'Open checklist'});
   const due = remaining.filter(task=>task.due && task.due <= today).map(taskItem);
@@ -189,7 +201,7 @@ function overview() {
       action:doc.deliveryHold ? 'Check email delivery' : 'Review overdue invoice'}));
   const meetings = appointments.filter(item=>item.status === 'requested').map(item=>({title:item.title,
     detail:cname(item.clientId)+' · '+item.preferred,href:'#appointments/'+encodeURIComponent(item.id),action:'Review meeting request'}));
-  const items = [...billing.filter(item=>item.action==='Check email delivery'),...ready,...due,...meetings,
+  const items = [...billing.filter(item=>item.action==='Check email delivery'),...ready,...closeouts.urgent,...due,...meetings,
     ...billing.filter(item=>item.action!=='Check email delivery')];
   const queue = (entries) => `<ul class="list guided-list">${entries.map(item=>`<li><a href="${html(item.href)}">
     <span><strong>${html(item.title)}</strong><span class="meta">${html(item.detail)}</span></span>
@@ -207,6 +219,7 @@ function overview() {
       </section>
       ${rest.length ? section('Also needs attention',queue(rest)) : ''}
       ${later.length > (items.length ? 0 : 1) ? `<details class="panel guided-disclosure"><summary>Upcoming website work</summary>${queue(items.length ? later : later.slice(1))}</details>` : ''}
+      ${closeouts.upcoming.length ? `<details class="panel guided-disclosure"><summary>Upcoming care closeouts · ${closeouts.upcoming.length}</summary>${queue(closeouts.upcoming)}</details>` : ''}
       ${waiting.length ? `<details class="panel guided-disclosure"><summary>Waiting on clients · ${waiting.length}</summary>${queue(waiting)}</details>` : ''}
     </div>`;
 }
@@ -420,23 +433,46 @@ function closeoutNext(c,x,task,pending,today=localStudioDate()) {
     return next('access','Portal access is paused','The paid service period has ended and handoff preparation is marked complete. Confirm the client received their website and billing records. Review access if they still need their records.',access);
   return next('access','Review final portal access','The paid service period has ended and handoff preparation is marked complete. Confirm the client received their website and billing records before deciding whether to pause sign-in. Nothing changes automatically.',access);
 }
+// Reuse the exact same client-scoped lookup on Today and the detail page.
+function closeoutContext(c,x,today=localStudioDate()) {
+  const task = state.data.tasks.find(t=>t.clientId===c.id && t.sourceCareCloseoutId===x.id);
+  const pending = sortedNewest(state.data.documents.filter(d=>d.clientId===c.id &&
+    (d.deliveryHold || d.voidRequest || d.status==='draft' || (d.kind==='invoice' && d.status==='sent'))));
+  return {task,pending,next:closeoutNext(c,x,task,pending,today)};
+}
+function careCloseoutQueue(today) {
+  const urgent=[],upcoming=[],handoffs=new Set();
+  const ordered=[...state.data.careCloseouts].sort((a,b)=>a.paidThrough.localeCompare(b.paidThrough));
+  for (const x of ordered) {
+    const c=client(x.clientId);
+    if (!c) continue;
+    const {task,pending,next}=closeoutContext(c,x,today);
+    // A completed handoff for an already paused account with no remaining
+    // billing isn't an urgent item forever. The historical record stays put.
+    if (c.status==='paused' && x.paidThrough<today && next.step==='access' && !pending.length) continue;
+    const item={title:c.name+' · Care closeout',
+      detail:'Paid through '+fmtDate(x.paidThrough),action:next.title,href:closeoutHref(c.id)};
+    if (next.step==='task' && task) handoffs.add(task.id);
+    const later=next.step==='wait' ||
+      (next.step==='task' && task?.due>today && x.paidThrough>=today);
+    (later ? upcoming : urgent).push(item);
+  }
+  return {urgent,upcoming,handoffs};
+}
 function careCloseoutSection(c) {
   const x = careCloseout(c.id);
   if (!x && (!c.plan || c.status!=='active')) return '';
   if (!x) return section('Care plan closeout',
     '<p>When a client gives notice, record the date their paid service ends. Nothing is canceled automatically.</p>',
     actionButton('recordCareNotice','Record cancellation notice',c.id));
-  const task = state.data.tasks.find(t=>t.clientId===c.id && t.sourceCareCloseoutId===x.id);
-  const pending = sortedNewest(state.data.documents.filter(d=>d.clientId===c.id &&
-    (d.deliveryHold || d.voidRequest || d.status==='draft' || (d.kind==='invoice' && d.status==='sent'))));
-  const next = closeoutNext(c,x,task,pending);
+  const {task,pending,next}=closeoutContext(c,x);
   const withinPeriod = x.paidThrough >= localStudioDate();
   const paidPeriod = withinPeriod
     ? 'The final paid day is included in the service period.'
     : 'The paid-through date has passed. Billing and access have not been changed by this record.';
   return section('Care plan closeout',`
     <div class="request-guide" role="group" aria-label="Care closeout next step">
-      <div><span class="eyebrow">Closeout next step</span><h3>${html(next.title)}</h3><p class="meta">${html(next.text)}</p></div>${next.control}</div>
+      <div><span class="eyebrow">Closeout next step</span><h3 id="care-closeout-heading" tabindex="-1">${html(next.title)}</h3><p class="meta">${html(next.text)}</p></div>${next.control}</div>
     <dl class="client-details">
       <div><dt>Notice received</dt><dd>${html(fmtDate(x.noticeOn))}</dd></div>
       <div><dt>Service paid through</dt><dd>${html(fmtDate(x.paidThrough))}</dd></div>
@@ -1269,6 +1305,7 @@ window.addEventListener('hashchange',() => {
   if (ticketRouteId()) state.inboxFilter = 'all';
   state.checklistFilter = 'all';
   render();
+  if (!dialog.open && focusCloseoutRoute()) return;
   if (!dialog.open) $('#workspace').focus({preventScroll:true});
   window.scrollTo({top:0});
 });
@@ -1282,7 +1319,7 @@ window.addEventListener('hashchange',() => {
     state.user = me.user;
     $('#owner-name').textContent = me.user.name || 'Flourish';
     $('#avatar').textContent = (me.user.name || 'F').charAt(0).toUpperCase();
-    await load(); render();
+    await load(); render(); focusCloseoutRoute();
   } catch (error) {
     view.innerHTML = `<div class="panel"><h1>Workspace unavailable</h1><p class="description">${html(error.message)}</p><p><a href="/owner">Reload workspace</a></p></div>`;
     view.setAttribute('aria-busy','false');

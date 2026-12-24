@@ -69,3 +69,43 @@ test('the last paid day is included; paused access is flagged while care is stil
   assert.equal(guide('active','2026-12-24').step,'access');
   assert.match(guide('paused','2026-12-23').title,/Review access during paid care/);
 });
+
+test('Today surfaces exactly one actionable closeout per client, with paid-day and pause safeguards',async()=>{
+  const f=await fixture();
+  f.sandbox.location.hash='#overview';
+  const first=f.data.clients[0], second=f.data.clients[1], x=f.data.careCloseouts[0];
+  await f.reload();
+  assert.match(f.markup(),/1 item needs your attention/);
+  assert.match(f.markup(),/href="#clients\/first\/closeout">Verify that renewal will stop/);
+  f.data.careCloseouts.push({id:'future',clientId:second.id,noticeOn:'2025-01-01',paidThrough:'2099-01-01',renewal:{method:'manualDisabled'}});
+  x.renewal={method:'manualDisabled',reference:'Sample only'};
+  f.data.tasks.push({id:'handoff',clientId:first.id,sourceCareCloseoutId:x.id,title:'Private handoff',status:'todo',due:'2025-02-01'},
+    {id:'future-task',clientId:second.id,sourceCareCloseoutId:'future',title:'Other private handoff',status:'todo',due:'2099-01-01'});
+  await f.reload();
+  assert.match(f.markup(),/1 item needs your attention/);
+  assert.match(f.markup(),/href="#clients\/first\/closeout">Complete the handoff task/);
+  assert.match(f.markup(),/Upcoming care closeouts · 1/);
+  assert.doesNotMatch(f.markup(),/Private handoff|Other private handoff/);
+  f.data.tasks[0].status='done';
+  f.data.tasks[1].status='done';
+  f.data.documents.push({id:'receipt',number:'DRAFT',clientId:first.id,kind:'receipt',status:'draft'});
+  await f.reload();
+  assert.match(f.markup(),/Review remaining billing documents/);
+  f.data.documents[0].status='sent';
+  await f.reload();
+  assert.match(f.markup(),/Review final portal access/);
+  first.status='paused';
+  await f.reload();
+  assert.match(f.markup(),/caught up on urgent work/);
+  assert.match(f.markup(),/Upcoming care closeouts · 1/);
+  assert.doesNotMatch(f.markup(),/first\/closeout/);
+  second.status='paused';
+  await f.reload();
+  assert.match(f.markup(),/Review access during paid care/);
+  assert.doesNotMatch(f.markup(),/Upcoming care closeouts/);
+  f.sandbox.location.hash='#clients/second/closeout';
+  await f.reload();
+  assert.match(f.markup(),/id="care-closeout-heading" tabindex="-1">Review access during paid care/);
+  assert.doesNotMatch(f.markup(),/Private handoff/);
+  assert.ok(f.requests.every(r=>!r.method));
+});
