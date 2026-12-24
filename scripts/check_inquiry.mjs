@@ -10,18 +10,19 @@ function setup(search, clipboard) {
     const f=()=>({value:'',hidden:true,handlers:{},focus(){this.focused=true;},select(){this.selected=true;},
         addEventListener(key,fn){this.handlers[key]=fn;}});
     const details={value:'',setCustomValidity(s){this.validation=s;},reportValidity(){this.reported=true;}};
-    const form={...f(),elements:{service:{value:'unsure'},business:{value:''},site:{value:''},timing:{value:''},details}};
-    const draft=f(), heading=f(), text=f(), open=f(), copy=f(), status=f(), example=f(), recipient=f(), label=f(), hint=f(), subject=f(), copyAddress=f(), copySubject=f(), addressStatus=f(), subjectStatus=f();
+    const form={...f(),elements:{service:{value:'unsure'},business:{value:''},site:{value:''},siteStatus:{value:''},timing:{value:''},details}};
+    const draft=f(), heading=f(), text=f(), open=f(), copy=f(), status=f(), example=f(), recipient=f(), label=f(), hint=f(), subject=f(), copyAddress=f(), copySubject=f(), addressStatus=f(), subjectStatus=f(), siteGroup=f(), siteHint=f();
     const selectors={
         '#inquiry-form':form,'#contact-section a[href^="mailto:"]':{getAttribute:()=> 'mailto:'+email,textContent:email},
         '#inquiry-details-label':label,'#inquiry-details-hint':hint,'#draft-subject':subject,
         '#inquiry-draft':draft,'#draft-heading':heading,'#draft-text':text,
         '#draft-copy-recipient':copyAddress,'#draft-copy-subject':copySubject,
         '#draft-recipient-status':addressStatus,'#draft-subject-status':subjectStatus,
+        '#inquiry-site-group':siteGroup,'#inquiry-site-hint':siteHint,
         '#inquiry-example':example,'#draft-recipient':recipient,'#draft-open':open,'#draft-copy':copy,'#draft-status':status,
     };
     runInNewContext(code,{document:{querySelector:s=>selectors[s]},location:{search},URLSearchParams,navigator:{clipboard}});
-    return {form,draft,heading,text,open,copy,status,details,example,recipient,label,hint,subject,copyAddress,copySubject,addressStatus,subjectStatus, submit:()=> {
+    return {form,draft,siteGroup,siteHint,heading,text,open,copy,status,details,example,recipient,label,hint,subject,copyAddress,copySubject,addressStatus,subjectStatus, submit:()=> {
         let prevented=false;form.handlers.submit({preventDefault(){prevented=true;}});assert.equal(prevented,true);
     }};
 }
@@ -199,4 +200,58 @@ test('both galleries jump to working concept demos and every concept page return
         const source=read('examples/'+slug+'/'+demo);
         assert.equal((source.match(/Ask Flourish about a site like this/g)||[]).length,2);
     }
+});
+
+test('site status is optional, independent of the requested service, and never read from query text',()=>{
+    const x=setup('?interest=care&siteStatus=live&site=unknown.example');
+    x.details.value='Help with website updates.';
+    x.submit();
+    assert.doesNotMatch(x.text.value,/Website status:|Current website:/);
+    assert.equal(x.form.elements.service.value,'care');
+    assert.equal(x.siteGroup.hidden,false);
+    x.form.elements.siteStatus.value='offline';
+    x.form.handlers.input();
+    assert.match(x.siteHint.textContent,/old public address/);
+    assert.match(x.label.textContent,/getting back online/);
+    assert.equal(x.draft.hidden,true);
+    x.form.elements.site.value='example.test';
+    x.submit();
+    assert.match(x.text.value,/Website status: Existing website not currently online/);
+    assert.match(x.text.value,/Current website: example.test/);
+    assert.equal(x.subject.value,'Website maintenance');
+});
+test('no-site choice hides and disables the address and excludes stale values from draft',()=>{
+    const x=setup('?interest=build');
+    x.details.value='Build a site with a menu.';
+    x.form.elements.site.value='old.example.test';
+    x.form.elements.siteStatus.value='new';
+    x.form.handlers.input();
+    assert.equal(x.siteGroup.hidden,true);
+    assert.equal(x.form.elements.site.disabled,true);
+    x.submit();
+    assert.match(x.text.value,/Website status: No website yet/);
+    assert.doesNotMatch(x.text.value,/old.example.test|Current website:/);
+    x.form.elements.siteStatus.value='live';
+    x.form.handlers.input();
+    assert.equal(x.siteGroup.hidden,false);
+    assert.equal(x.form.elements.site.disabled,false);
+    assert.equal(x.form.elements.site.value,'old.example.test');
+    assert.equal(x.draft.hidden,true);
+    x.submit();
+    assert.match(x.text.value,/Website status: Existing website online/);
+    assert.match(x.text.value,/Current website: old.example.test/);
+});
+
+test('changing the starting point adjusts guidance without changing chosen service or typed details',()=>{
+    const x=setup('?interest=design');
+    x.details.value='Make it easy to see our menu.';
+    x.form.elements.siteStatus.value='new';
+    x.form.handlers.input();
+    assert.match(x.label.textContent,/customers.*new site/);
+    assert.equal(x.form.elements.service.value,'design');
+    assert.equal(x.details.value,'Make it easy to see our menu.');
+    x.form.elements.siteStatus.value='live';
+    x.form.handlers.input();
+    assert.match(x.label.textContent,/work better/);
+    assert.equal(x.details.value,'Make it easy to see our menu.');
 });

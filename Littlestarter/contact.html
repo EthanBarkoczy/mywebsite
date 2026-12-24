@@ -105,8 +105,21 @@
                         </select>
                         <label for="inquiry-name">Business name (optional)</label>
                         <input id="inquiry-name" name="business" maxlength="100" autocomplete="organization">
-                        <label for="inquiry-site">Current website (optional)</label>
-                        <input id="inquiry-site" name="site" maxlength="150" autocomplete="url">
+                        <!-- Website status describes the starting point, independently of the service.
+                             The address is only useful if a website exists. Do not request credentials. -->
+                        <label for="inquiry-site-status">Where are you starting? (optional)</label>
+                        <select id="inquiry-site-status" name="siteStatus" aria-controls="inquiry-site-group">
+                            <option value="" selected>Choose if you know</option>
+                            <option value="live">I have a website online</option>
+                            <option value="offline">My website is not online right now</option>
+                            <option value="new">I don't have a website yet</option>
+                            <option value="unsure">I'm not sure</option>
+                        </select>
+                        <div id="inquiry-site-group">
+                            <label for="inquiry-site">Current website address (optional)</label>
+                            <p class="inquiry-hint" id="inquiry-site-hint">A public address, like example.com. Please don't include passwords or private links.</p>
+                            <input id="inquiry-site" name="site" maxlength="150" autocomplete="url" inputmode="url" autocapitalize="none" spellcheck="false" aria-describedby="inquiry-site-hint">
+                        </div>
                         <label for="inquiry-details" id="inquiry-details-label">What would you like help with? (required)</label>
                         <p class="inquiry-hint" id="inquiry-details-hint">A sentence or two is enough. Tell me what’s hard for customers right now.</p>
                         <textarea id="inquiry-details" name="details" rows="4" required maxlength="600" aria-describedby="inquiry-details-hint"></textarea>

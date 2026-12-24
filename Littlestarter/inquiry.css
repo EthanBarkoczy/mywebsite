@@ -1,7 +1,7 @@
 /* Scoped to the inquiry helper so other site forms keep their own styling. */
 #project-inquiry { scroll-margin-top: 6rem; }
 .inquiry-card { width: min(100%, 43rem); margin-inline: auto; }
-#inquiry-form[hidden], #inquiry-draft[hidden] { display: none; }
+#inquiry-form[hidden], #inquiry-draft[hidden], #inquiry-site-group[hidden] { display: none; }
 .inquiry-fields { display: grid; gap: .5rem; margin-block: 1rem; }
 .inquiry-card label { font-weight: 650; display: block; }
 .inquiry-card :is(input, select, textarea) {
@@ -34,3 +34,6 @@
 .inquiry-steps li::marker { color: #534275; font-weight: bold; }
 .inquiry-steps li span { display: block; color: #484453; }
 .inquiry-hint { margin: -.2rem 0 .1rem; color: #484453; }
+
+/* The optional address is grouped with its label and relevant guidance. */
+#inquiry-site-group { display: grid; gap: .5rem; }

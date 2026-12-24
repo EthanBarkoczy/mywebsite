@@ -12,6 +12,27 @@
     const detailsLabel = document.querySelector('#inquiry-details-label');
     const detailsHint = document.querySelector('#inquiry-details-hint');
     const draftSubject = document.querySelector('#draft-subject');
+    const siteGroup = document.querySelector('#inquiry-site-group');
+    const siteHint = document.querySelector('#inquiry-site-hint');
+    // Map the visitor's chosen starting point to readable email text.
+    // Unknown values are ignored; do not infer a website status from a service link.
+    const siteStatuses = {
+        live: 'Existing website online',
+        offline: 'Existing website not currently online',
+        new: 'No website yet',
+        unsure: 'Not sure',
+    };
+    const updateSiteField = () => {
+        const status = form.elements.siteStatus.value;
+        const noSite = status === 'new';
+        siteGroup.hidden = noSite;
+        form.elements.site.disabled = noSite;
+        // Retain the visitor's earlier address if they change their mind.
+        // The hidden address is excluded from the draft, not silently erased.
+        siteHint.textContent = status === 'offline'
+            ? "If you know the old public address, enter it here. No passwords or private links."
+            : "A public address, like example.com. Please don't include passwords or private links.";
+    };
     // Each copy control writes exactly the adjacent, visible field.
     const copyFields = [
         ['#draft-copy-recipient', draftRecipient, '#draft-recipient-status', 'Address'],
@@ -39,7 +60,18 @@
     };
     const updatePrompt = () => {
         const selected = form.elements.service.value;
-        const [label, hint] = Object.hasOwn(prompts, selected) ? prompts[selected] : prompts.unsure;
+        const status = form.elements.siteStatus.value;
+        let prompt = Object.hasOwn(prompts, selected) ? prompts[selected] : prompts.unsure;
+        // A redesign question makes no sense to someone without a website.
+        // Guide them without changing their chosen service or any typed details.
+        if (status === 'new' && ['design', 'build', 'unsure'].includes(selected)) {
+            prompt = prompts.build;
+        } else if (status === 'new') {
+            prompt = ['What would you like help with?', 'If you need a first website, you can also choose “Build a website” above.'];
+        } else if (status === 'offline' && ['design', 'care', 'one-update', 'unsure'].includes(selected)) {
+            prompt = ['What would you like help getting back online or changing?', 'For example: the site stopped loading, the domain expired, or you want to update the old site. No login details needed.'];
+        }
+        const [label, hint] = prompt;
         detailsLabel.textContent = label + ' (required)';
         detailsHint.textContent = hint;
     };
@@ -54,6 +86,7 @@
     const example = Object.hasOwn(examples, exampleSlug) ? examples[exampleSlug] : '';
     if (Object.hasOwn(services, interest)) form.elements.service.value = interest;
     updatePrompt();
+    updateSiteField();
     if (example) {
         exampleNote.textContent = 'Example you liked: ' + example;
         exampleNote.hidden = false;
@@ -71,13 +104,16 @@
         }
         const service = form.elements.service.value;
         const subject = Object.hasOwn(services, service) ? services[service] : services.unsure;
-        const site = clean(form.elements.site.value, 150);
+        const status = form.elements.siteStatus.value;
+        const siteStatus = Object.hasOwn(siteStatuses, status) ? siteStatuses[status] : '';
+        const site = status === 'new' ? '' : clean(form.elements.site.value, 150);
         const name = clean(form.elements.business.value, 100);
         const timing = clean(form.elements.timing.value, 100);
         const body = [
             'Hi Flourish Web Studio,', '', 'I’m reaching out about: ' + subject,
             ...(example ? ['Flourish example I liked: ' + example] : []),
             ...(name ? ['Business: ' + name] : []),
+            ...(siteStatus ? ['Website status: ' + siteStatus] : []),
             ...(site ? ['Current website: ' + site] : []),
             ...(timing ? ['Target timing: ' + timing] : []), '', details,
         ].join('\r\n');
@@ -92,6 +128,7 @@
     });
     form.addEventListener('input', () => {
         updatePrompt();
+        updateSiteField();
         form.elements.details.setCustomValidity('');
         resetCopyFeedback();
         draft.hidden = true; // Re-prepare after editing so the email never uses stale text.
