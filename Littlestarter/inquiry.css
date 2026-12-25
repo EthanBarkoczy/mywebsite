@@ -1,7 +1,7 @@
 /* Scoped to the inquiry helper so other site forms keep their own styling. */
 #project-inquiry { scroll-margin-top: 6rem; }
 .inquiry-card { width: min(100%, 43rem); margin-inline: auto; }
-#inquiry-form[hidden], #inquiry-draft[hidden], #inquiry-site-group[hidden] { display: none; }
+#inquiry-form[hidden], #inquiry-draft[hidden], #inquiry-site-group[hidden], #inquiry-example[hidden], #inquiry-aspect-group[hidden] { display: none; }
 .inquiry-fields { display: grid; gap: .5rem; margin-block: 1rem; }
 .inquiry-card label { font-weight: 650; display: block; }
 .inquiry-card :is(input, select, textarea) {
@@ -27,7 +27,16 @@
 .draft-copy-status { margin: .25rem 0 0; color: #484453; overflow-wrap: anywhere; }
 .draft-copy-status:empty { margin: 0; }
 
-.inquiry-example { border-inline-start: .2rem solid #534275; padding-inline-start: .75rem; }
+/* Reset fieldset's default minimum width so long option labels fit phones.
+   The accent border relates the optional inspiration fields visually. */
+.inquiry-example {
+    min-inline-size: 0; margin: 1rem 0; padding: .75rem;
+    border: 1px solid #aba7ad; border-inline-start: .2rem solid #534275;
+    border-radius: .4rem;
+}
+.inquiry-example legend { color: #534275; font-weight: 650; padding-inline: .35rem; }
+.inquiry-example label { margin-block: .5rem .35rem; }
+.inquiry-example select { min-height: 44px; margin-bottom: 0; }
 
 /* A plain ordered list doubles as the no-script explanation. */
 .inquiry-steps { display: grid; gap: .7rem; padding-inline-start: 1.45rem; margin: .85rem 0 1.5rem; }

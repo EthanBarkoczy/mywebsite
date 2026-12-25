@@ -10,8 +10,8 @@ function setup(search, clipboard) {
     const f=()=>({value:'',hidden:true,handlers:{},focus(){this.focused=true;},select(){this.selected=true;},
         addEventListener(key,fn){this.handlers[key]=fn;}});
     const details={value:'',setCustomValidity(s){this.validation=s;},reportValidity(){this.reported=true;}};
-    const form={...f(),elements:{service:{value:'unsure'},business:{value:''},site:{value:''},siteStatus:{value:''},timing:{value:''},details}};
-    const draft=f(), heading=f(), text=f(), open=f(), copy=f(), status=f(), example=f(), recipient=f(), label=f(), hint=f(), subject=f(), copyAddress=f(), copySubject=f(), addressStatus=f(), subjectStatus=f(), siteGroup=f(), siteHint=f();
+    const form={...f(),elements:{service:{value:'unsure'},business:{value:''},site:{value:''},siteStatus:{value:''},exampleChoice:{value:''},exampleAspect:{value:''},timing:{value:''},details}};
+    const draft=f(), heading=f(), text=f(), open=f(), copy=f(), status=f(), example=f(), recipient=f(), label=f(), hint=f(), subject=f(), copyAddress=f(), copySubject=f(), addressStatus=f(), subjectStatus=f(), siteGroup=f(), siteHint=f(), aspectGroup=f(), interactionOption=f();
     const selectors={
         '#inquiry-form':form,'#contact-section a[href^="mailto:"]':{getAttribute:()=> 'mailto:'+email,textContent:email},
         '#inquiry-details-label':label,'#inquiry-details-hint':hint,'#draft-subject':subject,
@@ -19,10 +19,10 @@ function setup(search, clipboard) {
         '#draft-copy-recipient':copyAddress,'#draft-copy-subject':copySubject,
         '#draft-recipient-status':addressStatus,'#draft-subject-status':subjectStatus,
         '#inquiry-site-group':siteGroup,'#inquiry-site-hint':siteHint,
-        '#inquiry-example':example,'#draft-recipient':recipient,'#draft-open':open,'#draft-copy':copy,'#draft-status':status,
+        '#inquiry-example':example,'#inquiry-aspect-group':aspectGroup,'#inquiry-aspect-interaction':interactionOption,'#draft-recipient':recipient,'#draft-open':open,'#draft-copy':copy,'#draft-status':status,
     };
     runInNewContext(code,{document:{querySelector:s=>selectors[s]},location:{search},URLSearchParams,navigator:{clipboard}});
-    return {form,draft,siteGroup,siteHint,heading,text,open,copy,status,details,example,recipient,label,hint,subject,copyAddress,copySubject,addressStatus,subjectStatus, submit:()=> {
+    return {form,draft,siteGroup,siteHint,aspectGroup,interactionOption,heading,text,open,copy,status,details,example,recipient,label,hint,subject,copyAddress,copySubject,addressStatus,subjectStatus, submit:()=> {
         let prevented=false;form.handlers.submit({preventDefault(){prevented=true;}});assert.equal(prevented,true);
     }};
 }
@@ -127,7 +127,8 @@ test('each demo deep-links to a tailored draft for the new inbox',()=>{
         assert.ok(read('examples/'+slug+'/index.html').includes('contact.html?interest=design&amp;example='+slug+'#project-inquiry'));
         const x=setup('?interest=design&example='+slug+'&recipient=wrong@example.test');
         assert.equal(x.example.hidden,false);
-        assert.equal(x.example.textContent,'Example you liked: '+label);
+        assert.equal(x.form.elements.exampleChoice.value,slug);
+        assert.equal(x.example.disabled,false);
         x.details.value='I want a site like this.';
         x.submit();
         assert.equal(new URL(x.open.href).pathname,email);
@@ -254,4 +255,63 @@ test('changing the starting point adjusts guidance without changing chosen servi
     x.form.handlers.input();
     assert.match(x.label.textContent,/work better/);
     assert.equal(x.details.value,'Make it easy to see our menu.');
+});
+
+test('concept visitors can specify inspiration, switch examples or remove it without losing their details',()=>{
+    const x=setup('?interest=design&example=roofing&exampleAspect=interaction');
+    assert.equal(x.form.elements.exampleChoice.value,'roofing');
+    assert.equal(x.form.elements.exampleAspect.value,'');
+    assert.equal(x.interactionOption.textContent,'Estimate request');
+    x.details.value='I want to help visitors request repairs.';
+    x.form.elements.exampleAspect.value='interaction';
+    x.form.handlers.input();
+    x.submit();
+    assert.match(x.text.value,/Flourish example I liked: Red Rim Roofing/);
+    assert.match(x.text.value,/What stood out: Estimate request/);
+    x.form.elements.exampleChoice.value='landscaping';
+    x.form.handlers.input();
+    assert.equal(x.draft.hidden,true);
+    assert.equal(x.form.elements.exampleAspect.value,'');
+    assert.equal(x.interactionOption.textContent,'Consultation planner');
+    assert.equal(x.details.value,'I want to help visitors request repairs.');
+    x.submit();
+    assert.match(x.text.value,/Flourish example I liked: Juniper & Gravel/);
+    assert.doesNotMatch(x.text.value,/What stood out:|Roofing/);
+    x.form.elements.exampleAspect.value='interaction';
+    x.form.handlers.input();
+    x.submit();
+    assert.match(x.text.value,/What stood out: Consultation planner/);
+    x.form.elements.exampleChoice.value='';
+    x.form.handlers.input();
+    assert.equal(x.aspectGroup.hidden,true);
+    assert.equal(x.form.elements.exampleAspect.disabled,true);
+    x.submit();
+    assert.doesNotMatch(x.text.value,/Flourish example I liked:|What stood out:/);
+    assert.match(x.text.value,/I want to help visitors request repairs/);
+    x.form.elements.exampleChoice.value='hedge';
+    x.form.handlers.input();
+    assert.equal(x.aspectGroup.hidden,false);
+    assert.equal(x.form.elements.exampleAspect.disabled,false);
+    assert.equal(x.form.elements.exampleAspect.value,'');
+    assert.equal(x.interactionOption.textContent,'Appointment booking');
+    x.form.elements.exampleAspect.value='style';
+    x.form.handlers.input();
+    x.submit();
+    assert.match(x.text.value,/What stood out: Visual style and layout/);
+});
+test('ordinary and malformed links do not show inspiration or add arbitrary text to the draft',()=>{
+    for (const query of ['','?example=__proto__&exampleAspect=interaction','?example=unknown']) {
+        const x=setup(query);
+        assert.equal(x.example.hidden,true);
+        x.details.value='Sample project.';
+        x.form.elements.exampleChoice.value='hedge';
+        x.form.elements.exampleAspect.value='interaction';
+        x.submit();
+        assert.doesNotMatch(x.text.value,/Flourish example I liked:|What stood out:/);
+    }
+    const x=setup('?example=hedge');
+    x.details.value='Sample project.';
+    x.form.elements.exampleAspect.value='unknown';
+    x.submit();
+    assert.doesNotMatch(x.text.value,/What stood out:/);
 });

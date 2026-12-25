@@ -93,7 +93,28 @@
                      This helper never submits or stores any of the visitor's details. -->
                 <form id="inquiry-form" aria-describedby="inquiry-note" hidden>
                     <p id="inquiry-note">This prepares a draft in your browser. You review and send it yourself.</p>
-                    <p id="inquiry-example" class="inquiry-example" hidden></p>
+                    <!-- Only a known concept link reveals this optional group. Keep the
+                         example options in sync with the examples map in inquiry.js. -->
+                    <fieldset id="inquiry-example" class="inquiry-example" hidden disabled>
+                        <legend>Example inspiration (optional)</legend>
+                        <p class="inquiry-hint">You can keep, change, or remove the example you came from.</p>
+                        <label for="inquiry-example-choice">Which example?</label>
+                        <select id="inquiry-example-choice" name="exampleChoice" aria-controls="inquiry-aspect-group">
+                            <option value="">No example</option>
+                            <option value="hedge">Hedge Company</option>
+                            <option value="roofing">Red Rim Roofing</option>
+                            <option value="landscaping">Juniper &amp; Gravel</option>
+                        </select>
+                        <div id="inquiry-aspect-group" hidden>
+                            <label for="inquiry-aspect">What stood out? (optional)</label>
+                            <select id="inquiry-aspect" name="exampleAspect" disabled>
+                                <option value="">Not sure / just inspiration</option>
+                                <option value="style">Visual style and layout</option>
+                                <option value="pages">Service pages and navigation</option>
+                                <option value="interaction" id="inquiry-aspect-interaction">Customer request flow</option>
+                            </select>
+                        </div>
+                    </fieldset>
                     <div class="inquiry-fields">
                         <label for="inquiry-service">What do you need?</label>
                         <select id="inquiry-service" name="service">

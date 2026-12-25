@@ -7,7 +7,9 @@
     const heading = document.querySelector('#draft-heading');
     const text = document.querySelector('#draft-text');
     const open = document.querySelector('#draft-open');
-    const exampleNote = document.querySelector('#inquiry-example');
+    const exampleGroup = document.querySelector('#inquiry-example');
+    const aspectGroup = document.querySelector('#inquiry-aspect-group');
+    const interactionOption = document.querySelector('#inquiry-aspect-interaction');
     const draftRecipient = document.querySelector('#draft-recipient');
     const detailsLabel = document.querySelector('#inquiry-details-label');
     const detailsHint = document.querySelector('#inquiry-details-hint');
@@ -76,21 +78,40 @@
         detailsHint.textContent = hint;
     };
     // A URL can choose a known service or example, never change the recipient
-    // or insert its own text. To add an example, add its slug and label here.
+    // or insert its own text. Add a new slug here and in the HTML select.
     const examples = {
-        hedge: 'Hedge Company', roofing: 'Red Rim Roofing', landscaping: 'Juniper & Gravel',
+        hedge: {name:'Hedge Company', interaction:'Appointment booking'},
+        roofing: {name:'Red Rim Roofing', interaction:'Estimate request'},
+        landscaping: {name:'Juniper & Gravel', interaction:'Consultation planner'},
+    };
+    const aspects = {style:'Visual style and layout',pages:'Service pages and navigation'};
+    let previousExample = '';
+    const selectedExample = () => {
+        const slug = form.elements.exampleChoice.value;
+        return !exampleGroup.hidden && Object.hasOwn(examples, slug) ? examples[slug] : null;
+    };
+    const updateExample = () => {
+        const example = selectedExample();
+        const slug = form.elements.exampleChoice.value;
+        // Don't carry a stale feature selection into a different concept.
+        if (previousExample !== slug) form.elements.exampleAspect.value = '';
+        previousExample = slug;
+        aspectGroup.hidden = !example;
+        form.elements.exampleAspect.disabled = !example;
+        interactionOption.textContent = example?.interaction || 'Customer request flow';
     };
     const query = new URLSearchParams(location.search);
     const interest = query.get('interest');
     const exampleSlug = query.get('example');
-    const example = Object.hasOwn(examples, exampleSlug) ? examples[exampleSlug] : '';
     if (Object.hasOwn(services, interest)) form.elements.service.value = interest;
     updatePrompt();
     updateSiteField();
-    if (example) {
-        exampleNote.textContent = 'Example you liked: ' + example;
-        exampleNote.hidden = false;
+    if (Object.hasOwn(examples, exampleSlug)) {
+        exampleGroup.hidden = false;
+        exampleGroup.disabled = false;
+        form.elements.exampleChoice.value = exampleSlug;
     }
+    updateExample();
     const mailto = directEmail.getAttribute('href');
     draftRecipient.value = directEmail.textContent.trim();
     const clean = (value, max) => value.trim().slice(0, max).toWellFormed();
@@ -107,11 +128,16 @@
         const status = form.elements.siteStatus.value;
         const siteStatus = Object.hasOwn(siteStatuses, status) ? siteStatuses[status] : '';
         const site = status === 'new' ? '' : clean(form.elements.site.value, 150);
+        const example = selectedExample();
+        const aspect = form.elements.exampleAspect.value;
+        const preference = !example ? '' : aspect === 'interaction' ? example.interaction :
+            Object.hasOwn(aspects, aspect) ? aspects[aspect] : '';
         const name = clean(form.elements.business.value, 100);
         const timing = clean(form.elements.timing.value, 100);
         const body = [
             'Hi Flourish Web Studio,', '', 'I’m reaching out about: ' + subject,
-            ...(example ? ['Flourish example I liked: ' + example] : []),
+            ...(example ? ['Flourish example I liked: ' + example.name] : []),
+            ...(preference ? ['What stood out: ' + preference] : []),
             ...(name ? ['Business: ' + name] : []),
             ...(siteStatus ? ['Website status: ' + siteStatus] : []),
             ...(site ? ['Current website: ' + site] : []),
@@ -129,6 +155,7 @@
     form.addEventListener('input', () => {
         updatePrompt();
         updateSiteField();
+        updateExample();
         form.elements.details.setCustomValidity('');
         resetCopyFeedback();
         draft.hidden = true; // Re-prepare after editing so the email never uses stale text.
