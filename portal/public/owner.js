@@ -86,15 +86,16 @@ async function api(path,body) {
 // Client details get their own hash route, so refresh and Back work naturally.
 function currentHash() { return inSet(location.hash.slice(1).split('/')[0],Object.keys(labels)) || 'overview'; }
 function clientDetailId() {
-  const raw = location.hash.match(/^#clients\/([^/]+)(?:\/closeout)?$/)?.[1];
+  const raw = location.hash.match(/^#clients\/([^/]+)(?:\/(?:closeout|kickoff))?$/)?.[1];
   try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
 }
 function clientHref(id) { return '#clients/'+encodeURIComponent(id); }
 function closeoutHref(id) { return clientHref(id)+'/closeout'; }
-function closeoutRoute() { return /^#clients\/[^/]+\/closeout$/.test(location.hash); }
-function focusCloseoutRoute() {
-  if (!closeoutRoute() || !client(clientDetailId())) return false;
-  const heading=$('#care-closeout-heading');
+function kickoffHref(id) { return clientHref(id)+'/kickoff'; }
+function focusClientGuideRoute() {
+  const guide=location.hash.match(/^#clients\/[^/]+\/(closeout|kickoff)$/)?.[1];
+  if (!guide || !client(clientDetailId())) return false;
+  const heading=$(guide==='closeout' ? '#care-closeout-heading' : '#kickoff-heading');
   if (!heading) return false;
   heading.focus();
   return true;
@@ -189,19 +190,20 @@ function overview() {
   }
   const byDue = (a,b) => (a.due || '9999').localeCompare(b.due || '9999');
   const closeouts = careCloseoutQueue(today);
+  const kickoffs = kickoffQueue(today);
   // One guided closeout row takes the place of its linked handoff task in
   // Today; the task itself remains in the client's checklist and Website work.
-  const remaining = tasks.filter(task=>task.status !== 'done' && !closeouts.handoffs.has(task.id)).sort(byDue);
+  const remaining = tasks.filter(task=>task.status !== 'done' && !closeouts.handoffs.has(task.id) && !kickoffs.groupedTasks.has(task.id)).sort(byDue);
   const taskItem = task => ({title:task.title,detail:cname(task.clientId)+(task.due ? ' · Due '+fmtDate(task.due) : ''),
     href:clientHref(task.clientId),action:task.status === 'doing' ? 'Continue work' : 'Open checklist'});
   const due = remaining.filter(task=>task.due && task.due <= today).map(taskItem);
   const later = remaining.filter(task=>!task.due || task.due > today).map(taskItem);
-  const billing = documents.filter(doc=>doc.deliveryHold || (doc.kind === 'invoice' && doc.status === 'sent' && doc.due && doc.due < today))
+  const billing = documents.filter(doc=>doc.deliveryHold || (doc.kind === 'invoice' && doc.status === 'sent' && doc.due && doc.due < today && !kickoffs.overdueDeposits.has(doc.id)))
     .sort(byDue).map(doc=>({title:doc.number,detail:cname(doc.clientId)+' · '+money(doc.totalCents),href:'#billing/'+encodeURIComponent(doc.id),
       action:doc.deliveryHold ? 'Check email delivery' : 'Review overdue invoice'}));
   const meetings = appointments.filter(item=>item.status === 'requested').map(item=>({title:item.title,
     detail:cname(item.clientId)+' · '+item.preferred,href:'#appointments/'+encodeURIComponent(item.id),action:'Review meeting request'}));
-  const items = [...billing.filter(item=>item.action==='Check email delivery'),...ready,...closeouts.urgent,...due,...meetings,
+  const items = [...billing.filter(item=>item.action==='Check email delivery'),...ready,...closeouts.urgent,...kickoffs.urgent,...due,...meetings,
     ...billing.filter(item=>item.action!=='Check email delivery')];
   const queue = (entries) => `<ul class="list guided-list">${entries.map(item=>`<li><a href="${html(item.href)}">
     <span><strong>${html(item.title)}</strong><span class="meta">${html(item.detail)}</span></span>
@@ -220,6 +222,7 @@ function overview() {
       ${rest.length ? section('Also needs attention',queue(rest)) : ''}
       ${later.length > (items.length ? 0 : 1) ? `<details class="panel guided-disclosure"><summary>Upcoming website work</summary>${queue(items.length ? later : later.slice(1))}</details>` : ''}
       ${closeouts.upcoming.length ? `<details class="panel guided-disclosure"><summary>Upcoming care closeouts · ${closeouts.upcoming.length}</summary>${queue(closeouts.upcoming)}</details>` : ''}
+      ${kickoffs.waiting.length ? `<details class="panel guided-disclosure"><summary>Waiting on launch deposits · ${kickoffs.waiting.length}</summary>${queue(kickoffs.waiting)}</details>` : ''}
       ${waiting.length ? `<details class="panel guided-disclosure"><summary>Waiting on clients · ${waiting.length}</summary>${queue(waiting)}</details>` : ''}
     </div>`;
 }
@@ -357,27 +360,57 @@ function templateOptions(allowNone = true) {
 function currentDeposit(c,a) {
   return state.data.documents.find(d=>d.kind==='invoice' && d.clientId===c.id && d.agreementId===a.id && !d.replacementId);
 }
-function kickoffNext(c,agreements,tasks) {
-  const hold = (title,text) => ({title,text});
-  if (c.status==='paused') return hold('Client is paused','Review the client record before moving the project forward.');
-  if (!agreements.length) return hold('Record the signed agreement','Use the signed version from outside Flourish. A draft or verbal agreement does not count.');
+function kickoffNext(c,agreements,tasks,today=localStudioDate()) {
+  const hold = (step,title,text) => ({step,title,text});
+  if (c.status==='paused') return hold('paused','Client is paused','Review the client record before moving the project forward.');
+  if (!agreements.length) return {...hold('agreement','Record the signed agreement','Use the signed version from outside Flourish. A draft or verbal agreement does not count.'),control:actionButton('recordAgreement','Record signed agreement',c.id)};
   // Amounts and signed dates do not tell us which agreement governs this
   // work. Do not silently treat a newer care agreement as replacing a build.
-  if (agreements.length>1) return hold('Check which agreement applies','Review the signed versions and linked deposits below before starting work.');
+  if (agreements.length>1) return hold('ambiguous','Check which agreement applies','Review the signed versions and linked deposits below before starting work.');
   const a=agreements[0];
   const doc=currentDeposit(c,a);
-  const billing = (title,text) => ({title,text,control:`<a class="button secondary small" href="#billing/${encodeURIComponent(doc.id)}">Review invoice</a>`});
+  const billing = (step,title,text) => ({step,title,text,documentId:doc.id,control:`<a class="button secondary small" href="#billing/${encodeURIComponent(doc.id)}">Review invoice</a>`});
   if (a.depositCents) {
-    if (!doc) return {...hold('Prepare the agreed deposit draft','Nothing has been invoiced yet.'),control:actionButton('draftAgreementDeposit','Prepare deposit draft',a.id)};
+    if (!doc) return {...hold('prepare','Prepare the agreed deposit draft','Nothing has been invoiced yet.'),control:actionButton('draftAgreementDeposit','Prepare deposit draft',a.id)};
     if (doc.deliveryHold || doc.voidRequest || doc.refundedCents || doc.totalCents!==a.depositCents || doc.status==='void')
-      return billing('Review the deposit before kickoff','The invoice may be paused, canceled, refunded, or different from the agreed amount. Confirm what applies before starting.');
-    if (doc.status==='draft') return billing('Review the unsent deposit draft','The deposit is still a draft. Review and issue it when ready.');
-    if (doc.status==='sent') return billing('Wait for the deposit','The invoice has been issued, but payment is not recorded.');
-    if (doc.status!=='paid') return billing('Check the deposit status','Confirm that the agreed payment is recorded before starting.');
+      return billing('review','Review the deposit before kickoff','The invoice may be paused, canceled, refunded, or different from the agreed amount. Confirm what applies before starting.');
+    if (doc.status==='draft') return billing('draft','Review the unsent deposit draft','The deposit is still a draft. Review and issue it when ready.');
+    if (doc.status==='sent') {
+      if (doc.due && doc.due<today) return billing('overdue','Review overdue deposit','The agreed deposit is past its due date and payment is not recorded. Review the invoice before moving forward.');
+      return billing('wait','Wait for the deposit','The invoice has been issued, but payment is not recorded.');
+    }
+    if (doc.status!=='paid') return billing('check','Check the deposit status','Confirm that the agreed payment is recorded before starting.');
   }
   const reason=a.depositCents?'The agreed deposit is recorded as paid.':'The signed agreement does not require a deposit.';
-  return {title:'Review the website checklist',text:reason+' '+(tasks.length?'Confirm the first task and who is responsible.':'Add a starter checklist or your first task.'),
+  return {step:'ready',title:'Review the website checklist',text:reason+' '+(tasks.length?'Confirm the first task and who is responsible.':'Add a starter checklist or your first task.'),
     control:actionButton('focusChecklist','Open website checklist',c.id)};
+}
+// A launch template is explicit evidence of a launch project. Do not infer
+// that an established care client needs a new agreement from its name or plan.
+function kickoffQueue(today) {
+  const urgent=[],waiting=[],groupedTasks=new Set(),overdueDeposits=new Set();
+  for (const c of state.data.clients) {
+    if (c.status!=='active' || careCloseout(c.id)) continue;
+    const tasks=state.data.tasks.filter(t=>t.clientId===c.id);
+    const launch=tasks.filter(t=>t.checklist==='launch' && t.status!=='done');
+    if (!launch.length) continue;
+    const agreements=sortedNewest(state.data.agreements.filter(a=>a.clientId===c.id));
+    const next=kickoffNext(c,agreements,tasks,today);
+    if (next.step==='ready') continue;
+    // Delivery uncertainty is already the first-priority Billing row.
+    const doc=next.documentId ? record('documents',next.documentId) : null;
+    if (doc?.deliveryHold) continue;
+    // Leave due or in-progress work visible; group only later launch tasks
+    // behind the relevant prerequisite. This is guidance, not a task lock.
+    for (const task of launch) {
+      if (task.status==='todo' && (!task.due || task.due>today)) groupedTasks.add(task.id);
+    }
+    if (doc?.status==='sent' && doc.due && doc.due<today) overdueDeposits.add(doc.id);
+    const item={title:c.name+' · Website launch',detail:launch.length+' launch '+(launch.length===1?'task remains':'tasks remain'),
+      action:next.title,href:kickoffHref(c.id)};
+    (next.step==='wait' ? waiting : urgent).push(item);
+  }
+  return {urgent,waiting,groupedTasks,overdueDeposits};
 }
 function agreementSection(c,tasks) {
   const agreements = sortedNewest(state.data.agreements.filter(a=>a.clientId===c.id));
@@ -396,10 +429,10 @@ function agreementSection(c,tasks) {
       <span class="meta">Private reference: ${html(a.reference)}</span></div>${control}</li>`;
   });
   const guide=`<div class="request-guide" role="group" aria-label="Kickoff next step">
-    <div><span class="eyebrow">Kickoff next step</span><h3>${html(next.title)}</h3><p class="meta">${html(next.text)}</p></div>${next.control||''}</div>`;
+    <div><span class="eyebrow">Kickoff next step</span><h3 id="kickoff-heading" tabindex="-1">${html(next.title)}</h3><p class="meta">${html(next.text)}</p></div>${next.control||''}</div>`;
   return section('Agreements & deposits',guide+(items.length ? '<ul class="list">'+items.join('')+'</ul>' :
     '<p>Agreements, deposits, and website work are tracked separately. Nothing starts automatically.</p>'),
-    c.status==='active' ? actionButton('recordAgreement','Record signed agreement',c.id) : '');
+    c.status==='active' && next.step!=='agreement' ? actionButton('recordAgreement','Record signed agreement',c.id) : '');
 }
 const renewalMethod = {
   providerScheduled:'Billing provider confirmed end of renewal',
@@ -1305,7 +1338,7 @@ window.addEventListener('hashchange',() => {
   if (ticketRouteId()) state.inboxFilter = 'all';
   state.checklistFilter = 'all';
   render();
-  if (!dialog.open && focusCloseoutRoute()) return;
+  if (!dialog.open && focusClientGuideRoute()) return;
   if (!dialog.open) $('#workspace').focus({preventScroll:true});
   window.scrollTo({top:0});
 });
@@ -1319,7 +1352,7 @@ window.addEventListener('hashchange',() => {
     state.user = me.user;
     $('#owner-name').textContent = me.user.name || 'Flourish';
     $('#avatar').textContent = (me.user.name || 'F').charAt(0).toUpperCase();
-    await load(); render(); focusCloseoutRoute();
+    await load(); render(); focusClientGuideRoute();
   } catch (error) {
     view.innerHTML = `<div class="panel"><h1>Workspace unavailable</h1><p class="description">${html(error.message)}</p><p><a href="/owner">Reload workspace</a></p></div>`;
     view.setAttribute('aria-busy','false');

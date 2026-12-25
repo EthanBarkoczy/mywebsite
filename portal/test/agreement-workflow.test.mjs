@@ -3,15 +3,15 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
 
-async function renderOwner(state){
+async function renderOwner(state,hash='#clients/first'){
   const nodes=new Map(),noop=()=>{};
   const app=readFileSync(new URL('../public/owner.js',import.meta.url),'utf8');
   await runInNewContext(app,{
     document:{querySelectorAll:()=>[],addEventListener:noop,querySelector(k){
-      if(!nodes.has(k)) nodes.set(k,{addEventListener:noop,setAttribute:noop});
+      if(!nodes.has(k)) nodes.set(k,{addEventListener:noop,setAttribute:noop,focus:noop});
       return nodes.get(k);
     }},
-    window:{addEventListener:noop},location:{hash:'#clients/first',replace(path){assert.fail(path);}},
+    window:{addEventListener:noop},location:{hash,replace(path){assert.fail(path);}},
     async fetch(url) {
       return {ok:true,status:200,async json(){return url==='/api/me'?{user:{role:'owner',name:'Fixture'}}:state;}};
     },
@@ -90,4 +90,61 @@ test('website checklist suggests an unfinished dated task for this client only',
   assert.match(complete,/All current tasks are complete/);
   assert.match(complete,/Add follow-up task/);
   assert.doesNotMatch(complete,/Suggested next checklist task/);
+});
+
+test('Today guides active launch projects to their exact prerequisite and leaves other work visible',async()=>{
+  const clients=[
+    {id:'first',name:'Fictional launch',status:'active'},
+    {id:'other',name:'Existing care',status:'active'},
+    {id:'paused',name:'Paused business',status:'paused'},
+  ];
+  const tasks=[
+    {id:'launch1',clientId:'first',checklist:'launch',title:'Launch assets',status:'todo'},
+    {id:'launch2',clientId:'first',checklist:'launch',title:'Current launch task',status:'doing'},
+    {id:'launch3',clientId:'first',checklist:'launch',title:'Due launch task',status:'todo',due:'2025-01-01'},
+    {id:'care1',clientId:'other',checklist:'care',title:'Care work',status:'todo'},
+    {id:'paused1',clientId:'paused',checklist:'launch',title:'Paused task',status:'todo'},
+  ];
+  const data={clients,tasks,agreements:[],documents:[]};
+  const today=()=>renderOwner(data,'#overview');
+  const launch=()=>renderOwner(data,'#clients/first/kickoff');
+  let output=await today();
+  assert.match(output,/Fictional launch · Website launch/);
+  assert.match(output,/href="#clients\/first\/kickoff">Record the signed agreement/);
+  assert.match(output,/Current launch task/);
+  assert.match(output,/Due launch task/);
+  assert.match(output,/Care work/);
+  assert.doesNotMatch(output,/Launch assets|Existing care · Website launch|Paused business · Website launch/);
+  assert.match(await launch(),/id="kickoff-heading" tabindex="-1">Record the signed agreement/);
+  data.agreements.push({id:'agreement',clientId:'first',version:'Fictional signed agreement',depositCents:1000});
+  assert.match(await today(),/Prepare the agreed deposit draft/);
+  const doc={id:'invoice',clientId:'first',agreementId:'agreement',kind:'invoice',status:'draft',totalCents:1000,number:'INV-FICTIONAL'};
+  data.documents.push(doc);
+  assert.match(await today(),/Review the unsent deposit draft/);
+  doc.status='sent';doc.due='2099-01-01';
+  output=await today();
+  assert.match(output,/Waiting on launch deposits · 1/);
+  assert.match(output,/Wait for the deposit/);
+  doc.due='2025-01-01';
+  output=await today();
+  assert.match(output,/Review overdue deposit/);
+  assert.doesNotMatch(output,/Review overdue invoice|Waiting on launch deposits/);
+  doc.deliveryHold=true;
+  output=await today();
+  assert.match(output,/Check email delivery/);
+  assert.doesNotMatch(output,/Fictional launch · Website launch/);
+  doc.deliveryHold=false;doc.status='paid';
+  output=await today();
+  assert.doesNotMatch(output,/Fictional launch · Website launch/);
+  assert.match(output,/Launch assets/);
+  doc.refundedCents=1;
+  assert.match(await today(),/Review the deposit before kickoff/);
+  doc.refundedCents=0;
+  data.agreements[0].depositCents=0;
+  assert.doesNotMatch(await today(),/Fictional launch · Website launch/);
+  data.agreements[0].depositCents=1000;
+  data.careCloseouts=[{id:'closeout',clientId:'first',noticeOn:'2025-01-01',paidThrough:'2099-01-01'}];
+  output=await today();
+  assert.match(output,/Care closeout/);
+  assert.doesNotMatch(output,/Fictional launch · Website launch/);
 });
