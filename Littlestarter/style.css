@@ -365,6 +365,95 @@ footer a {
     font-weight: bold;
 }
 
+/* Website care sample: ordinary HTML, no account or data connection.
+ * CSS Grid creates one clear reading order on phones and two columns on desktop.
+ * The status labels remain text (not color alone), so their meanings are visible. */
+.care-example {
+    display: grid;
+    gap: clamp(20px, 4vw, 56px);
+    max-width: var(--page-width);
+    margin-inline: auto;
+    padding-top: 16px;
+    scroll-margin-top: 2rem;
+}
+
+.care-example-copy > :is(h2, p),
+.care-report > :is(h3, p) {
+    margin-inline: 0;
+}
+
+.care-routine {
+    display: grid;
+    gap: .85rem;
+    padding-inline-start: 1.35rem;
+    max-width: 65ch;
+    margin: 20px 0 26px;
+}
+
+.care-example-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+}
+
+.care-example-actions a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+}
+
+.care-example-actions .button-link { border: 1px solid currentColor; }
+.care-text-link { color: var(--ink); text-underline-offset: 4px; font-weight: bold; }
+
+.care-report {
+    min-width: 0;
+    background: #faf7f0;
+    border: 1px solid #c6b69e;
+    border-radius: 12px;
+    padding: clamp(18px, 2.4vw, 30px);
+}
+
+.care-report > .care-report-kicker {
+    font-size: .78rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    font-weight: bold;
+    color: #574633;
+    margin-bottom: 8px;
+}
+
+.care-report h3 {
+    font: 400 clamp(1.45rem, 2vw, 2rem) / 1.18 Georgia, serif;
+    margin-bottom: 6px;
+}
+.care-report-caption, .care-report-note { color: #574633; font-size: .9rem; }
+.care-report-items { list-style: none; padding: 0; margin: 0 0 16px; }
+.care-report-items li {
+    display: grid;
+    gap: 3px;
+    justify-items: start;
+    padding: 12px 0;
+    border-top: 1px solid #d6cbbd;
+    overflow-wrap: anywhere;
+}
+.care-report-items li > span:last-child { color: #574633; font-size: .94rem; }
+.care-report-status {
+    font-size: .75rem;
+    font-weight: bold;
+    border-radius: 20px;
+    padding: 2px 9px;
+    background: var(--soft-paper);
+    color: #3c3328;
+}
+.care-report-status.completed { background: #e6ece1; color: #244b38; }
+.care-report-status.waiting { background: #f3e5c6; color: #624315; }
+.care-report > .care-report-note { margin-bottom: 0; border-top: 1px solid #d6cbbd; padding-top: 10px; }
+
+@media (min-width: 850px) {
+    .care-example { grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); align-items: start; }
+}
+
 /* The ID targets this one block per page. Contact cards start at 200px,
  * may grow up to 360px, and wrap when a phone can’t fit both on one row. */
 #contact-section {

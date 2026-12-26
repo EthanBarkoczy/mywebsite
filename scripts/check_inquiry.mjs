@@ -315,3 +315,16 @@ test('ordinary and malformed links do not show inspiration or add arbitrary text
     x.submit();
     assert.doesNotMatch(x.text.value,/What stood out:/);
 });
+
+test('public care example distinguishes illustrative work, client input and separate proposals',()=>{
+    const html=read('services.html');
+    const sample=html.match(/<section id="website-care-example"[\s\S]*?<\/section>/)?.[0];
+    assert.ok(sample);
+    assert.ok(read('index.html').includes('services.html#website-care-example'));
+    assert.ok(html.includes('href="#website-care-example"'));
+    assert.match(sample,/Fictional example[\s\S]*Monthly care summary/);
+    assert.match(sample,/Needs your input[\s\S]*Separate proposal/);
+    assert.match(sample,/not a client record or a promise of specific included services/);
+    assert.ok(sample.includes('contact.html?interest=one-update#project-inquiry'));
+    assert.ok(sample.includes('contact.html?interest=care#project-inquiry'));
+});
