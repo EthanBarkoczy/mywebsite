@@ -7,7 +7,7 @@ const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZ
 const timeFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Denver' });
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const statusLabels = {
-  active: 'Active', paused: 'Paused', open: 'Received', inProgress: 'In progress', waiting: 'Waiting on you', review: 'Ready to review', closed: 'Closed', approved: 'Approved', changes: 'Changes requested',
+  active: 'Active', paused: 'Paused', open: 'Received', inProgress: 'In progress', waiting: 'Waiting on you', review: 'Ready to review', previewUnavailable: 'Preview unavailable', closed: 'Closed', approved: 'Approved', changes: 'Changes requested',
   requested: 'Requested', confirmed: 'Confirmed', declined: 'Declined', canceled: 'Canceled', sent: 'Sent', paid: 'Paid',
   published: 'Published', issued: 'Issued', ready: 'Available', overdue: 'Overdue', void: 'Void',
 };
@@ -49,9 +49,11 @@ function activityDate(value) {
 function ticketLink(ticket) {
   return '#requests/' + encodeURIComponent(ticket.id);
 }
-function requestRow(item) {
+function requestRow(item, attention = false) {
+  const action = item.status === 'waiting' ? 'Read the conversation and reply' :
+    requestStatus(item) === 'previewUnavailable' ? 'Ask for a working preview' : 'Review the current version';
   return '<li><div class="row-head"><a class="text-link" href="' +
-    escape(ticketLink(item)) + '">' + escape(item.subject) + '</a>' + pill(requestStatus(item)) + '</div></li>';
+    escape(ticketLink(item)) + '">' + escape(item.subject) + '</a>' + pill(requestStatus(item)) + '</div>' + (attention ? '<p class="meta">' + escape(action) + '</p>' : '') + '</li>';
 }
 function pageTitle(title, summary) {
   return '<header class="page-title"><h1>' + title + '</h1><p>' + summary + '</p></header>';
@@ -96,9 +98,9 @@ function overview() {
     (site ? '<a class="text-link" href="' + escape(site) + '" target="_blank" rel="noopener noreferrer">Visit your website ↗</a>' : '') +
     '</div><a class="button primary" href="#requests">Request a website change</a></header>' +
     '<div class="two-columns"><section class="card"><h2>Needs your attention</h2>' +
-    (needsReply.length || invoice ? '<ul class="rows">' + needsReply.map(requestRow).join('') + invoiceRow + '</ul>' :
+    (needsReply.length || invoice ? '<ul class="rows">' + needsReply.map(item => requestRow(item, true)).join('') + invoiceRow + '</ul>' :
       empty('You’re all caught up.')) + '</section><section class="card"><h2>Recent requests</h2>' +
-    (recent.length ? '<ul class="rows">' + recent.map(requestRow).join('') + '</ul>' : empty('You haven’t sent a request yet.')) +
+    (recent.length ? '<ul class="rows">' + recent.map(item => requestRow(item)).join('') + '</ul>' : empty('You haven’t sent a request yet.')) +
     '<p><a class="text-link" href="#requests">See all requests</a></p></section></div>' +
     (client?.plan || latestReport ? '<section class="card plan-summary"><h2>Website care</h2>' +
       (client?.plan ? '<p>' + escape(client.plan) + '</p>' : '') +
@@ -122,27 +124,60 @@ function care() {
       empty('Your care summaries will appear here when they’re published.'));
 }
 function reviewDecision(ticket) {
-  return data.messages.find(message => message.ticketId === ticket.id &&
-    message.reviewId === ticket.review?.id && message.reviewDecision);
+  if (!ticket.review?.id) return undefined;
+  return data.messages.find(message => message.ticketId === ticket.id && !message.internal &&
+    message.authorRole === 'client' && message.reviewId === ticket.review.id && ['approved','changes'].includes(message.reviewDecision));
+}
+function reviewUrl(ticket) {
+  return ticket.review?.id && Number.isInteger(ticket.review?.version) && ticket.review.version > 0
+    ? publicWebsite(ticket.review.url) : '';
 }
 function requestStatus(ticket) {
-  return ticket.status === 'review' ? reviewDecision(ticket)?.reviewDecision || ticket.status : ticket.status;
+  if (ticket.status !== 'review') return ticket.status;
+  return reviewDecision(ticket)?.reviewDecision || (reviewUrl(ticket) ? 'review' : 'previewUnavailable');
 }
-function reviewPanel(ticket) {
-  const preview = publicWebsite(ticket.review?.url);
-  if (ticket.status !== 'review' || !preview || reviewDecision(ticket)) return '';
-  return '<div class="entry"><h3>Review version ' + escape(ticket.review.version) + '</h3>' +
-    '<p><a class="button" target="_blank" rel="noopener noreferrer" href="' + escape(preview) + '">Open preview ↗</a></p>' +
-    '<form class="stack" data-action="decideReview" data-id="' + escape(ticket.id) + '">' +
-    '<input type="hidden" name="reviewId" value="' + escape(ticket.review.id) + '">' +
-    '<label>Feedback<textarea name="feedback" maxlength="2500" rows="3"></textarea></label>' +
-    '<div class="inline"><button class="button primary" name="reviewDecision" value="approved" type="submit">Approve version</button>' +
-    '<button class="button" name="reviewDecision" value="changes" type="submit">Request changes</button></div></form></div>';
+// Only the latest preview can be approved; the server also checks the version
+// and the signed-in client's access. Older messages stay in the conversation.
+function requestGuide(ticket) {
+  const guide = (title,body,controls='') => '<section class="request-guide" aria-label="Next step">' +
+    '<p class="eyebrow">Next step</p><h2>' + escape(title) + '</h2><p>' + escape(body) + '</p>' + controls + '</section>';
+  const reply = '<p><button class="button" type="button" data-focus-reply>Go to reply</button></p>';
+  if (ticket.status === 'published') {
+    const live = publicWebsite(ticket.publication?.url);
+    const summary = ticket.publication?.summary ? '<p class="prose">' + escape(ticket.publication.summary) + '</p>' : '';
+    return guide('Website change published', 'This request is complete. Open the live page to see the result, if a link is available.',
+      summary + (live ? '<p><a class="button" href="' + escape(live) + '" target="_blank" rel="noopener noreferrer">Open live page (new tab)</a></p>' : ''));
+  }
+  if (ticket.status === 'closed') return guide('Request closed','If you need more help, start a new request.');
+  if (ticket.status === 'waiting') return guide('Flourish needs your reply','Read the conversation below and share the requested details.',reply);
+  if (ticket.status === 'review') {
+    const version = String(ticket.review?.version || '');
+    const decision = reviewDecision(ticket)?.reviewDecision;
+    if (decision === 'approved') return guide('Version ' + version + ' approved',
+      'Your approval is recorded. Flourish will handle publication separately; check this request for the live page.');
+    if (decision === 'changes') return guide('Changes requested for version ' + version,
+      'Your feedback is recorded. Flourish can send a revised preview here for another review.');
+    const preview = reviewUrl(ticket);
+    if (!preview) return guide('Preview link unavailable','Ask Flourish to share a working preview before approving any changes.',reply);
+    return guide('Review version ' + version,'Open the current preview, compare it with your request, then approve it or describe what should change.',
+      (ticket.review.summary ? '<p class="prose"><strong>What changed:</strong> ' + escape(ticket.review.summary) + '</p>' : '') +
+      '<p><a class="button" target="_blank" rel="noopener noreferrer" href="' + escape(preview) + '">Open preview (new tab)</a></p>' +
+      '<form class="stack" data-action="decideReview" data-id="' + escape(ticket.id) + '">' +
+      '<input type="hidden" name="reviewId" value="' + escape(ticket.review.id) + '">' +
+      '<label>Feedback<textarea name="feedback" maxlength="2500" rows="3" aria-describedby="review-feedback-hint review-feedback-error"></textarea></label>' +
+      '<p class="field-note" id="review-feedback-hint">Optional for approval; required when requesting changes.</p>' +
+      '<p class="field-note feedback error" id="review-feedback-error" role="alert" hidden>Tell Flourish what you would like changed.</p>' +
+      '<p class="field-note">Approval applies to this version only. It does not publish the site, approve extra fees, or make a payment.</p>' +
+      '<div class="inline"><button class="button primary" name="reviewDecision" value="approved" type="submit">Approve version</button>' +
+      '<button class="button" name="reviewDecision" value="changes" type="submit">Request changes</button></div></form>');
+  }
+  if (ticket.status === 'inProgress') return guide('Flourish is working on this request','No action is required right now. You can add details in the conversation if anything changes.');
+  return guide('Request received','No action is required right now. Check this conversation for updates.');
 }
 function thread(ticket) {
   const page = publicWebsite(ticket.page);
   const replies = newest(data.messages.filter((m) => m.ticketId === ticket.id && !m.internal)).reverse();
-  return '<article class="card thread"><p>' + pill(requestStatus(ticket)) +
+  return requestGuide(ticket) + '<article class="card thread"><h2>Conversation</h2><p>' + pill(requestStatus(ticket)) +
     '</p><p class="meta">Opened ' + escape(date(ticket.createdAt)) +
     (ticket.requestedBy ? ' · Requested by ' + escape(date(ticket.requestedBy)) : '') + '</p>' +
     (ticket.statusChangedAt ? '<p class="meta">Status updated ' + escape(activityDate(ticket.statusChangedAt)) + '</p>' : '') +
@@ -152,10 +187,7 @@ function thread(ticket) {
       (m.preview ? '<p>Preview version ' + escape(m.preview.version) + '</p>' : '') +
       (m.reviewDecision ? '<p>' + (m.reviewDecision === 'approved' ? 'Approved version ' : 'Requested changes to version ') +
         escape(m.reviewVersion) + '</p>' : '') +
-      '<p class="prose">' + escape(m.body) + '</p></div>').join('') + reviewPanel(ticket) +
-    (ticket.publication ? '<div class="entry"><h3>Published change</h3><p class="prose">' +
-      escape(ticket.publication.summary) + '</p><a class="text-link" href="' + escape(publicWebsite(ticket.publication.url)) +
-      '" target="_blank" rel="noopener noreferrer">Open live page ↗</a></div>' : '') +
+      '<p class="prose">' + escape(m.body) + '</p></div>').join('') +
     (['closed', 'published'].includes(ticket.status) ? '<p class="field-note">This request is complete. Use the new request form if you need more help.</p>' :
       '<form class="stack" data-action="reply" data-id="' + escape(ticket.id) +
       '"><label>Add a reply to ' + escape(ticket.subject) + '<textarea name="body" required maxlength="6000" rows="3"></textarea></label>' +
@@ -195,7 +227,7 @@ function requests() {
     '<label>Details<textarea name="body" required maxlength="6000" rows="5" placeholder="What can we help with?"></textarea></label>' +
     '<div><button class="button primary" type="submit">Submit request</button></div></form></section>' +
     '<section class="card"><h2>Your requests</h2><p class="card-intro">Choose a request to see its conversation and what happens next.</p>' +
-    (data.tickets.length ? '<ul class="rows">' + newest(data.tickets).map(requestRow).join('') + '</ul>' :
+    (data.tickets.length ? '<ul class="rows">' + newest(data.tickets).map(item => requestRow(item)).join('') + '</ul>' :
       empty('Your support conversations will appear here.')) + '</section></div>';
 }
 function appointments() {
@@ -333,6 +365,11 @@ async function start() {
   }
 }
 view.addEventListener('click', (event) => {
+  // A button moves focus without changing the current conversation hash.
+  if (event.target.closest('[data-focus-reply]')) {
+    view.querySelector('form[data-action="reply"] textarea')?.focus();
+    return;
+  }
   if (loadingError && event.target.id === 'try-again') {
     loadingError = false;
     view.innerHTML = empty('Loading your workspace…');
@@ -349,6 +386,12 @@ window.addEventListener('hashchange', () => {
   showNotice('');
   render(true);
 });
+view.addEventListener('input', (event) => {
+  if (event.target.matches('form[data-action="decideReview"] textarea[name="feedback"]')) {
+    event.target.removeAttribute('aria-invalid');
+    view.querySelector('#review-feedback-error').hidden = true;
+  }
+});
 view.addEventListener('submit', async (event) => {
   const form = event.target;
   if (!form.matches('form[data-action]')) return;
@@ -357,7 +400,24 @@ view.addEventListener('submit', async (event) => {
   const action = form.dataset.action;
   const payload = Object.fromEntries([...new FormData(form)].map(([key, val]) => [key, String(val).trim()]));
   const button = event.submitter || form.querySelector('button[type="submit"]');
-  if (action === 'decideReview') payload.reviewDecision = button.value;
+  if (action === 'decideReview') {
+    if (!event.submitter || !['approved','changes'].includes(button.value)) {
+      showNotice('Choose Approve version or Request changes to record your decision.', true);
+      return;
+    }
+    payload.reviewDecision = button.value;
+    const field = form.elements.feedback;
+    const error = form.querySelector('#review-feedback-error');
+    // Explain the same conditional requirement the server enforces.
+    if (payload.reviewDecision === 'changes' && !payload.feedback) {
+      field.setAttribute('aria-invalid','true');
+      error.hidden = false;
+      field.focus();
+      return;
+    }
+    field.removeAttribute('aria-invalid');
+    error.hidden = true;
+  }
   if ((('title' in payload) && !payload.title) || (('subject' in payload) && !payload.subject) ||
       (('body' in payload) && !payload.body) || (('preferred' in payload) && !payload.preferred)) {
     showNotice('Please fill in the required fields before sending.', true);

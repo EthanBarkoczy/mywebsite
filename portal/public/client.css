@@ -144,3 +144,12 @@ textarea { min-height: 6rem; resize: vertical; }
 .invoice-amount span { color: var(--muted); font-size: .9rem; }
 .invoice-amount strong { font-size: 1.16rem; }
 .billing-history-title { margin-top: 1.4rem; }
+
+/* The current request action appears before the conversation history. */
+.request-guide { margin-bottom: 1rem; padding: clamp(.9rem, 2vw, 1.45rem); border: 1px solid var(--border); border-left: 4px solid var(--forest); border-radius: var(--radius); background: var(--soft); min-width: 0; }
+.request-guide .eyebrow { color: var(--forest); }
+.request-guide .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.request-guide .button:not(.primary) { background: var(--card); }
+.request-guide .button:not(.primary):hover { background: var(--paper); }
+.request-guide form { margin-top: 1rem; }
+.request-guide textarea[aria-invalid="true"] { border: 2px solid var(--danger); }

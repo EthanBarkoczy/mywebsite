@@ -72,3 +72,56 @@ test('clients can request a different time only from a visible confirmed appoint
     assert.doesNotMatch(markup(),/data-reschedule|Review &lt;homepage&gt;/);
   }
 });
+
+test('current review is guided before history and distinguishes feedback, approval and publication',async()=>{
+  const view={addEventListener(){},setAttribute(){},querySelector(){}};
+  const generic={addEventListener(){}};
+  const location={hash:'#overview',replace(path){assert.fail(path);}};
+  const ticket={id:'review',subject:'Sample preview',body:'Original request',status:'review',
+    review:{id:'v2',version:2,url:'https://preview.example.test/',summary:'Current <summary>'}};
+  const data={tickets:[ticket],messages:[
+    {ticketId:'review',reviewId:'v1',reviewVersion:1,reviewDecision:'approved',authorRole:'client',body:'Old approval'},
+    {ticketId:'review',reviewId:'v2',reviewDecision:'approved',authorRole:'owner',internal:true,body:'Private internal'},
+    {ticketId:'other',reviewId:'v2',reviewDecision:'approved',authorRole:'client',body:'Different client note'},
+  ]};
+  const requests=[];
+  const sandbox={URL,location,window:{addEventListener(){}},document:{
+    querySelector(sel){return sel==='#view'?view:generic;},querySelectorAll(){return [];},
+  },async fetch(path,options){
+    requests.push({path,method:options?.method});
+    return {ok:true,status:200,async json(){return path==='/api/me'?{user:{role:'client',name:'Fixture'}}:data;}};
+  }};
+  await runInNewContext(app,sandbox);
+  const render=()=>{runInNewContext('render()',sandbox);return view.innerHTML;};
+  assert.match(view.innerHTML,/Review the current version/);
+  location.hash='#requests/review';
+  let markup=render();
+  assert.match(markup,/Review version 2[\s\S]*Current &lt;summary&gt;[\s\S]*Open preview[\s\S]*Conversation[\s\S]*Old approval/);
+  assert.match(markup,/name="reviewId" value="v2"/);
+  assert.match(markup,/Optional for approval; required when requesting changes/);
+  assert.match(markup,/does not publish the site, approve extra fees, or make a payment/);
+  assert.doesNotMatch(markup,/Private internal|Different client note|Current <summary>/);
+  data.messages.push({ticketId:'review',reviewId:'v2',reviewVersion:2,reviewDecision:'changes',authorRole:'client',body:'Change the color'});
+  markup=render();
+  assert.match(markup,/Changes requested for version 2/);
+  assert.doesNotMatch(markup,/data-action="decideReview"/);
+  ticket.review={id:'v3',version:3,url:'https://preview.example.test/new'};
+  assert.match(render(),/Review version 3/);
+  data.messages.push({ticketId:'review',reviewId:'v3',reviewVersion:3,reviewDecision:'approved',authorRole:'client',body:'Approved'});
+  markup=render();
+  assert.match(markup,/Version 3 approved[\s\S]*publication separately/);
+  assert.doesNotMatch(markup,/data-action="decideReview"|Open live page/);
+  ticket.status='published';ticket.publication={summary:'Live <page>',url:'https://example.test/'};
+  markup=render();
+  assert.match(markup,/Website change published[\s\S]*Live &lt;page&gt;[\s\S]*Open live page/);
+  assert.doesNotMatch(markup,/data-action="reply"|data-action="decideReview"/);
+  ticket.publication.url='javascript:alert(1)';
+  assert.doesNotMatch(render(),/Open live page|javascript:/);
+  ticket.status='review';ticket.review={id:'v4',version:4,url:'javascript:alert(1)'};
+  markup=render();
+  assert.match(markup,/Preview link unavailable[\s\S]*data-focus-reply/);
+  assert.doesNotMatch(markup,/data-action="decideReview"|javascript:/);
+  location.hash='#overview';
+  assert.match(render(),/Ask for a working preview/);
+  assert.ok(requests.every(r=>!r.method));
+});
