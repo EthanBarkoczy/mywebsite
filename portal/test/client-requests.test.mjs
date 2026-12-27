@@ -125,3 +125,46 @@ test('current review is guided before history and distinguishes feedback, approv
   assert.match(render(),/Ask for a working preview/);
   assert.ok(requests.every(r=>!r.method));
 });
+
+test('review recovery keeps feedback scoped, does not reselect a decision, and blocks the stale review',async()=>{
+  const view={addEventListener(){},setAttribute(){},querySelector(){}};
+  const generic={addEventListener(){}};
+  const location={hash:'#requests/review',replace(path){assert.fail(path);}};
+  const ticket={id:'review',subject:'Sample preview',body:'Original request',status:'review',
+    review:{id:'v1',version:1,url:'https://preview.example.test/'}};
+  const data={tickets:[ticket,{id:'other',subject:'Other request',status:'review',review:{id:'other-v1',version:1,url:'https://other.example.test/'}}],messages:[]};
+  const requests=[];
+  const sandbox={URL,location,window:{addEventListener(){}},document:{
+    querySelector(sel){return sel==='#view'?view:generic;},querySelectorAll(){return [];},
+  },async fetch(path,options){
+    requests.push({path,method:options?.method});
+    return {ok:true,status:200,async json(){return path==='/api/me'?{user:{role:'client',name:'Fixture'}}:data;}};
+  }};
+  await runInNewContext(app,sandbox);
+  const render=()=>{runInNewContext('render()',sandbox);return view.innerHTML;};
+  runInNewContext("reviewRecoveries.set('review',{version:1,feedback:'Previously typed <text>',needsRefresh:true,uncertain:false})",sandbox);
+  let markup=render();
+  assert.match(markup,/Check the latest review/);
+  assert.match(markup,/Your decision was not accepted/);
+  assert.match(markup,/Previously typed &lt;text&gt;/);
+  assert.match(markup,/data-refresh-review/);
+  assert.doesNotMatch(markup,/data-action="decideReview"|data-use-feedback|Previously typed <text>/);
+  location.hash='#requests/other';
+  markup=render();
+  assert.doesNotMatch(markup,/Previously typed|Review recovery/);
+  location.hash='#requests/review';
+  ticket.review={id:'v2',version:2,url:'https://preview.example.test/new'};
+  runInNewContext("reviewRecoveries.get('review').needsRefresh=false",sandbox);
+  markup=render();
+  assert.match(markup,/Latest request loaded[\s\S]*No decision was re-sent/);
+  assert.match(markup,/data-use-feedback[\s\S]*Review version 2/);
+  assert.match(markup,/name="reviewId" value="v2"/);
+  assert.match(markup,/name="feedback"[^>]*><\/textarea>/);
+  data.messages.push({ticketId:ticket.id,reviewId:'v2',reviewDecision:'approved',authorRole:'client'});
+  markup=render();
+  assert.match(markup,/Version 2 approved/);
+  assert.doesNotMatch(markup,/data-use-feedback|data-action="decideReview"/);
+  runInNewContext("reviewRecoveries.get('review').uncertain=true; reviewRecoveries.get('review').needsRefresh=true",sandbox);
+  assert.match(render(),/could not confirm whether your decision was saved/);
+  assert.ok(requests.every(r=>!r.method));
+});

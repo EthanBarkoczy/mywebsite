@@ -15,6 +15,8 @@ let user;
 let data;
 let pending = false;
 let loadingError = false;
+// Unsent review feedback is kept only in this tab, scoped to the exact request.
+const reviewRecoveries = new Map();
 
 // Only server-returned, escaped text goes into the templates. Links are separately checked.
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
@@ -139,6 +141,7 @@ function requestStatus(ticket) {
 // Only the latest preview can be approved; the server also checks the version
 // and the signed-in client's access. Older messages stay in the conversation.
 function requestGuide(ticket) {
+  if (reviewRecoveries.get(ticket.id)?.needsRefresh) return '';
   const guide = (title,body,controls='') => '<section class="request-guide" aria-label="Next step">' +
     '<p class="eyebrow">Next step</p><h2>' + escape(title) + '</h2><p>' + escape(body) + '</p>' + controls + '</section>';
   const reply = '<p><button class="button" type="button" data-focus-reply>Go to reply</button></p>';
@@ -162,7 +165,7 @@ function requestGuide(ticket) {
     return guide('Review version ' + version,'Open the current preview, compare it with your request, then approve it or describe what should change.',
       (ticket.review.summary ? '<p class="prose"><strong>What changed:</strong> ' + escape(ticket.review.summary) + '</p>' : '') +
       '<p><a class="button" target="_blank" rel="noopener noreferrer" href="' + escape(preview) + '">Open preview (new tab)</a></p>' +
-      '<form class="stack" data-action="decideReview" data-id="' + escape(ticket.id) + '">' +
+      '<form class="stack" data-action="decideReview" data-id="' + escape(ticket.id) + '" data-version="' + escape(version) + '">' +
       '<input type="hidden" name="reviewId" value="' + escape(ticket.review.id) + '">' +
       '<label>Feedback<textarea name="feedback" maxlength="2500" rows="3" aria-describedby="review-feedback-hint review-feedback-error"></textarea></label>' +
       '<p class="field-note" id="review-feedback-hint">Optional for approval; required when requesting changes.</p>' +
@@ -174,10 +177,33 @@ function requestGuide(ticket) {
   if (ticket.status === 'inProgress') return guide('Flourish is working on this request','No action is required right now. You can add details in the conversation if anything changes.');
   return guide('Request received','No action is required right now. Check this conversation for updates.');
 }
+function reviewRecoveryPanel(ticket) {
+  const recovery = reviewRecoveries.get(ticket.id);
+  if (!recovery) return '';
+  const canReuse = !recovery.needsRefresh && ticket.status === 'review' && reviewUrl(ticket) && !reviewDecision(ticket) && recovery.feedback;
+  const title = recovery.needsRefresh ? 'Check the latest review' : 'Latest request loaded';
+  const explanation = recovery.needsRefresh
+    ? recovery.uncertain
+      ? 'The portal could not confirm whether your decision was saved. Check the latest request before trying again.'
+      : 'Your decision was not accepted. A new preview or a decision may have been recorded while you were reviewing.'
+    : 'Check the current request below. No decision was re-sent; review the current version before choosing again.';
+  return '<section class="card review-recovery" aria-labelledby="review-recovery-heading">' +
+    '<p class="eyebrow">Review recovery</p><h2 id="review-recovery-heading" tabindex="-1">' + title + '</h2><p>' + explanation + '</p>' +
+    (recovery.feedback ? '<label>Feedback from version ' + escape(recovery.version) +
+      ' (kept in this tab only)<textarea readonly rows="3">' + escape(recovery.feedback) + '</textarea></label>' : '') +
+    (recovery.feedback ? '<p class="field-note">Copy this text before closing or reloading the tab if you want to keep it.</p>' : '') +
+    '<div class="inline">' +
+    (recovery.needsRefresh ? '<button class="button primary" type="button" data-refresh-review>Check latest request</button>' :
+      (canReuse ? '<button class="button" type="button" data-use-feedback>Use feedback as a starting point</button>' : '') +
+      '<button class="button" type="button" data-dismiss-recovery>Dismiss</button>') + '</div></section>';
+}
+function activeRequest() {
+  return data?.tickets.find(ticket => ticketLink(ticket) === location.hash);
+}
 function thread(ticket) {
   const page = publicWebsite(ticket.page);
   const replies = newest(data.messages.filter((m) => m.ticketId === ticket.id && !m.internal)).reverse();
-  return requestGuide(ticket) + '<article class="card thread"><h2>Conversation</h2><p>' + pill(requestStatus(ticket)) +
+  return reviewRecoveryPanel(ticket) + requestGuide(ticket) + '<article class="card thread"><h2>Conversation</h2><p>' + pill(requestStatus(ticket)) +
     '</p><p class="meta">Opened ' + escape(date(ticket.createdAt)) +
     (ticket.requestedBy ? ' · Requested by ' + escape(date(ticket.requestedBy)) : '') + '</p>' +
     (ticket.statusChangedAt ? '<p class="meta">Status updated ' + escape(activityDate(ticket.statusChangedAt)) + '</p>' : '') +
@@ -335,7 +361,7 @@ async function request(url, body) {
     return null;
   }
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'The request did not go through. Please try again.');
+  if (!response.ok) throw Object.assign(new Error(result.error || 'The request did not go through. Please try again.'), {status:response.status});
   return result;
 }
 async function refresh() {
@@ -346,6 +372,7 @@ async function refresh() {
   document.querySelector('#workspace-name').textContent = name();
   document.querySelector('#initials').textContent = name().trim().split(/\s+/).slice(0, 2).map((word) => word[0] || '').join('').toUpperCase();
   document.querySelector('.account').hidden = false;
+  return true;
 }
 async function start() {
   try {
@@ -364,7 +391,54 @@ async function start() {
     view.setAttribute('aria-busy', 'false');
   }
 }
-view.addEventListener('click', (event) => {
+view.addEventListener('click', async (event) => {
+  const recoveryButton = event.target.closest('[data-refresh-review], [data-use-feedback], [data-dismiss-recovery]');
+  if (recoveryButton) {
+    const ticket = activeRequest();
+    const recovery = ticket && reviewRecoveries.get(ticket.id);
+    if (!recovery || pending) return;
+    if (recoveryButton.hasAttribute('data-refresh-review')) {
+      pending = true;
+      recoveryButton.disabled = true;
+      try {
+        if (!await refresh()) return;
+        recovery.needsRefresh = false;
+        if (location.hash === ticketLink(ticket)) {
+          render(true);
+          view.querySelector('#review-recovery-heading')?.focus();
+          showNotice('Latest request loaded. No decision was sent.');
+        }
+      } catch {
+        showNotice('Could not load the latest request. Your text is still here; try checking again.', true);
+      } finally {
+        pending = false;
+        recoveryButton.disabled = false;
+      }
+      return;
+    }
+    if (recovery.needsRefresh) return;
+    if (recoveryButton.hasAttribute('data-use-feedback')) {
+      const field = view.querySelector('form[data-action="decideReview"] textarea');
+      if (!field || !recovery.feedback) return;
+      if (field.value.trim() && field.value !== recovery.feedback) {
+        showNotice('Your current feedback already contains text. Copy the earlier feedback manually if needed.', true);
+        field.focus();
+        return;
+      }
+      field.value = recovery.feedback;
+      field.removeAttribute('aria-invalid');
+      view.querySelector('#review-feedback-error').hidden = true;
+      reviewRecoveries.delete(ticket.id);
+      view.querySelector('.review-recovery')?.remove();
+      field.focus();
+      showNotice('Feedback copied into the current review. Confirm your decision when you are ready.');
+      return;
+    }
+    reviewRecoveries.delete(ticket.id);
+    view.querySelector('.review-recovery')?.remove();
+    view.querySelector('h1')?.focus();
+    return;
+  }
   // A button moves focus without changing the current conversation hash.
   if (event.target.closest('[data-focus-reply]')) {
     view.querySelector('form[data-action="reply"] textarea')?.focus();
@@ -441,6 +515,7 @@ view.addEventListener('submit', async (event) => {
     const result = await request('/api/action', { action, ...payload });
     if (!result) return;
     saved = true;
+    if (action === 'decideReview') reviewRecoveries.delete(payload.id);
     // Clear the form only once the server accepts the action, even if the refresh fails.
     form.reset();
     await refresh();
@@ -449,6 +524,17 @@ view.addEventListener('submit', async (event) => {
     render(true);
     showNotice(form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
   } catch (err) {
+    // A stale version or uncertain response needs a read-only check, not a
+    // blind resend. Explicitly separate old feedback from the new decision.
+    const uncertain = err instanceof SyntaxError || err instanceof TypeError || err.status >= 500;
+    if (!saved && action === 'decideReview' && (err.status === 409 || uncertain)) {
+      reviewRecoveries.set(payload.id,{version:form.dataset.version,feedback:payload.feedback || '',needsRefresh:true,uncertain});
+      if (activeRequest()?.id === payload.id) {
+        render(true);
+        view.querySelector('#review-recovery-heading')?.focus();
+      }
+      return;
+    }
     showNotice(saved ? 'Saved, but the workspace could not refresh. Reload to see the update.' :
       err instanceof SyntaxError || err instanceof TypeError ? 'Could not reach the portal. Please try again.' : err.message, true);
   } finally {

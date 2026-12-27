@@ -153,3 +153,10 @@ textarea { min-height: 6rem; resize: vertical; }
 .request-guide .button:not(.primary):hover { background: var(--paper); }
 .request-guide form { margin-top: 1rem; }
 .request-guide textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
+
+/* A rejected or uncertain review never resends itself. Keep the recovery
+   actions separate from the current version and make the old text selectable. */
+.review-recovery { margin-bottom: 1rem; border-left: 4px solid var(--amber); }
+.review-recovery label { margin-top: .9rem; }
+.review-recovery textarea[readonly] { background: var(--paper); }
+.review-recovery .inline { justify-content: flex-start; margin-top: .9rem; }
