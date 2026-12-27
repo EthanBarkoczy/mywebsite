@@ -328,3 +328,27 @@ test('public care example distinguishes illustrative work, client input and sepa
     assert.ok(sample.includes('contact.html?interest=one-update#project-inquiry'));
     assert.ok(sample.includes('contact.html?interest=care#project-inquiry'));
 });
+
+test('project roadmap directs new builds and redesigns without requiring preparation',()=>{
+    const html=read('services.html');
+    const roadmap=html.match(/<section id="project-roadmap"[\s\S]*?<\/section>/)?.[0];
+    assert.ok(roadmap);
+    assert.match(roadmap,/<ol class="roadmap-stages">[\s\S]*Plan the project[\s\S]*Gather content and build[\s\S]*Review the preview[\s\S]*Launch and handoff[\s\S]*<\/ol>/);
+    assert.match(roadmap,/separate go-live plan/);
+    assert.match(roadmap,/Never send passwords/);
+    assert.ok(read('index.html').includes('services.html#project-roadmap'));
+    assert.ok(read('examples.html').includes('services.html#project-roadmap'));
+    assert.ok(html.includes('href="#project-roadmap"'));
+    for (const [interest,subject] of [['build','Build a website'],['design','Website design or redesign']]) {
+        assert.ok(roadmap.includes('contact.html?interest='+interest+'#project-inquiry'));
+        const x=setup('?interest='+interest);
+        x.details.value='Help customers find our hours.';
+        x.submit();
+        assert.equal(x.subject.value,subject);
+        assert.doesNotMatch(x.text.value,/Gather content and build|Launch and handoff/);
+    }
+    const prep=read('contact.html').match(/<details class="inquiry-prep">[\s\S]*?<\/details>/)?.[0];
+    assert.ok(prep);
+    assert.match(prep,/What should I have ready\?/);
+    assert.doesNotMatch(prep,/<input|<form|<button|<textarea/);
+});

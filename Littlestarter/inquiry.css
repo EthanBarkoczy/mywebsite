@@ -46,3 +46,28 @@
 
 /* The optional address is grouped with its label and relevant guidance. */
 #inquiry-site-group { display: grid; gap: .5rem; }
+
+/* Optional preparation help uses native details rather than script or a modal.
+ * The summary stays keyboard-operable and leaves the visitor's draft alone. */
+.inquiry-prep {
+    margin: 16px 0 22px;
+    border: 1px solid #c6b69e;
+    border-radius: 8px;
+    padding: 0 14px;
+    background: #faf7f0;
+}
+.inquiry-prep summary {
+    padding: 12px 0;
+    min-height: 44px;
+    cursor: pointer;
+    font-weight: bold;
+}
+.inquiry-prep summary:focus-visible {
+    outline: 3px solid #674b31;
+    outline-offset: 2px;
+}
+.inquiry-prep p, .inquiry-prep ul {
+    margin: 0 0 12px;
+}
+.inquiry-prep ul { padding-inline-start: 1.4rem; }
+.inquiry-prep li + li { margin-top: 5px; }

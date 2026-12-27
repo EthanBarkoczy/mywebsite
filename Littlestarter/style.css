@@ -651,3 +651,82 @@ html { scroll-padding-block: 1rem; }
     .menu-toggle:not([hidden]) + nav:not([hidden]) { animation: open-menu .16s ease-out; }
     @keyframes open-menu { from { opacity: 0; transform: translateY(-6px); } }
 }
+
+/* PROJECT ROADMAP / SERVICES
+ * The list marker is the real stage number, not a decorative CSS counter.
+ * Grid changes only the column count, never the sequence of the stages. */
+.project-roadmap {
+    max-width: var(--page-width);
+    margin-inline: auto;
+    padding-top: 16px;
+    scroll-margin-top: 2rem;
+}
+
+.project-roadmap .roadmap-intro > :is(h2, p),
+.project-roadmap .roadmap-stages :is(h3, p),
+.project-roadmap .roadmap-start :is(h3, p) {
+    margin-inline: 0;
+}
+
+.roadmap-stages {
+    display: grid;
+    gap: 16px;
+    padding: 0;
+    margin: 24px 0;
+}
+
+.roadmap-stages li {
+    /* A native list marker remains available to assistive technology.
+     * Padding leaves room for that marker inside the card border. */
+    list-style-position: outside;
+    margin-left: 1.6rem;
+    padding: clamp(16px, 2vw, 28px);
+    background: #faf7f0;
+    border: 1px solid #c6b69e;
+    border-radius: 12px;
+    display: list-item;
+    min-width: 0;
+}
+
+.roadmap-stages li::marker {
+    font-weight: bold;
+    color: #674b31;
+}
+
+.roadmap-stages h3 {
+    font: 400 clamp(1.35rem, 2vw, 1.8rem) / 1.2 Georgia, serif;
+    margin-bottom: 10px;
+}
+
+.roadmap-stages .roadmap-decision {
+    border-top: 1px solid #d6cbbd;
+    padding-top: 12px;
+    margin-bottom: 0;
+    font-size: .95rem;
+}
+
+.roadmap-start {
+    display: grid;
+    gap: 12px 24px;
+    padding: clamp(18px, 2.8vw, 30px);
+    background: var(--soft-paper);
+    border-radius: 12px;
+}
+
+.roadmap-start p { margin-bottom: 0; }
+.roadmap-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+}
+.roadmap-actions .button-link {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid currentColor;
+}
+@media (min-width: 850px) {
+    .roadmap-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .roadmap-start { grid-template-columns: minmax(0, 1fr) minmax(0, .75fr); align-items: center; }
+}
