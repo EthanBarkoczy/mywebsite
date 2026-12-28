@@ -249,3 +249,15 @@ dialog::backdrop { background: #10251ccc; }
   dialog[open], #view > :first-child { animation:arrive .16s ease-out; }
   @keyframes arrive { from { opacity:.6; transform:translateY(4px); } }
 }
+
+/* Private checklist suggestions remain in the owner-only report dialog. */
+.care-draft-source {
+  padding: .8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--soft);
+}
+.care-draft-source summary { min-height: 44px; display: list-item; align-content: center; }
+.care-draft-source label { display: grid; gap: .35rem; }
+.care-draft-source .button { min-height: 44px; }
+.care-draft-source [role="status"]:empty, [data-care-report-month]:empty { display: none; }

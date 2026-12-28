@@ -569,7 +569,7 @@ function clientDetail(c) {
       `<li class="row"><div class="row-main"><strong>${html(fmtDate(report.month+'-01',{month:'long',year:'numeric'}))}</strong>
       ${paragraph(report.summary)}${report.nextSteps ? paragraph(report.nextSteps) : ''}</div>
       ${actionButton('editCareReport','Edit summary',report.id)}</li>`).join('')}</ul>` :
-      empty('No reports yet','Publish a summary after reviewing the work completed.'),actionButton('newCareReport','Write summary',c.id));
+      empty('No reports yet','Prepare a summary from completed tasks or write your own. Nothing is shared until you publish.'),actionButton('newCareReport','Prepare summary',c.id));
 }
 function work() {
   const groups = ['todo','doing','done'];
@@ -824,6 +824,49 @@ function receiptForm(doc) {
    ${field('reference','Payment reference (optional)',doc.reference,'maxlength="120" placeholder="e.g., Check #103"')}
    <label>Customer-visible note (optional)<textarea name="notes" maxlength="1200">${html(doc.notes)}</textarea></label>`,'Save receipt draft',doc.id));
 }
+// Report suggestions are client-scoped and never automatically included in a
+// published report. Older tasks without a completion date require owner judgment.
+function careTaskOptions(clientId,month) {
+  return getArray(state.data.tasks).filter(t=>String(t.clientId)===String(clientId) &&
+    t.status==='done' && (!t.completedOn || t.completedOn.slice(0,7)===month))
+    .sort((a,b)=>String(b.completedOn||'').localeCompare(String(a.completedOn||'')));
+}
+function refreshCareTaskOptions(form) {
+  const select=$('[data-care-task-choice]',form);
+  if (!select) return;
+  const tasks=careTaskOptions(form.dataset.id,form.elements.month.value);
+  select.innerHTML=option('','Choose completed work','')+tasks.map(t=>option(t.id,
+    t.title+' · '+(t.completedOn?fmtDate(t.completedOn):'Completion date not recorded'),'')).join('');
+  const existing=state.data.careReports.find(r=>r.clientId===form.dataset.id && r.month===form.elements.month.value);
+  const hint=$('[data-care-report-month]',form);
+  hint.textContent=existing && !form.elements.reportId.value ?
+    'A published summary already exists for this month. Use Edit summary to change it; this draft cannot overwrite it.' : '';
+  $('[data-care-task-hint]',form).textContent=tasks.length?
+    'Choose a title to add as a starting point, then rewrite it in customer-friendly language. Confirm any undated task belongs to this month.':
+    'No completed work is recorded for this month. You can still write your own summary.';
+}
+function careReportForm(account,report) {
+  const month=report?.month || localStudioDate().slice(0,7);
+  showDialog(report?'Edit published care summary':'Prepare website care summary',formMarkup('publishCareReport',
+    `<p><strong>${html(account.name)}</strong> · ${report?'The existing summary stays visible until you publish the revision.':'Nothing is shared until you choose Publish summary.'}</p>
+    <input type="hidden" name="reportId" value="${html(report?.id)}">
+    <input type="hidden" name="reportRevision" value="${html(report?.revision)}">
+    ${field('month','Reporting month',month,report?'required readonly':`required max="${localStudioDate().slice(0,7)}"`,'month')}
+    <p class="meta" data-care-report-month role="status"></p>
+    <details class="care-draft-source guided-disclosure"><summary>Use completed checklist work (optional)</summary>
+      <p class="meta">Private checklist titles can include internal details. Select only work you want to discuss; no ticket messages, notes, links or other clients’ tasks are copied.</p>
+      <label for="care-task-choice">Completed work</label><select id="care-task-choice" data-care-task-choice></select>
+      <p class="meta" data-care-task-hint></p>
+      ${actionButton('addCareTask','Add title to draft',account.id)}
+      <p class="meta" data-care-task-status role="status"></p>
+    </details>
+    <label for="care-summary-text">Work completed</label><textarea id="care-summary-text" name="summary" required maxlength="6000" rows="6">${html(report?.summary)}</textarea>
+    <label for="care-summary-next">Next steps or client input (optional)</label><textarea id="care-summary-next" name="nextSteps" maxlength="2500" rows="3">${html(report?.nextSteps)}</textarea>
+    <p class="meta">Review the month, wording and any next steps before publishing. This is visible in the client portal, not emailed. Cancel discards this draft.</p>
+    <label class="check"><input type="checkbox" name="reviewed" required> I reviewed the customer-visible text and removed private details.</label>`,
+    'Publish summary',account.id));
+  refreshCareTaskOptions($('[data-form-action="publishCareReport"]',dialog));
+}
 async function runCommand(command,id,button) {
   switch (command) {
     case 'logInquiry':
@@ -932,14 +975,28 @@ async function runCommand(command,id,button) {
     case 'editCareReport': {
       const report = command === 'editCareReport' ? record('careReports',id) : null;
       const account = client(report?.clientId || id);
-      if (!account) break;
-      const month = report?.month || new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',timeZone:'America/Denver'}).format(new Date());
-      showDialog('Website care summary',formMarkup('publishCareReport',
-        field('month','Reporting month',month,report ? 'required readonly' : 'required','month')+
-        `<label>Work completed<textarea name="summary" required maxlength="6000" rows="6">${html(report?.summary)}</textarea></label>
-        <label>Next steps (optional)<textarea name="nextSteps" maxlength="2500" rows="3">${html(report?.nextSteps)}</textarea></label>
-        <p class="meta">Publishing makes this summary visible in the client portal. A summary for the same month updates the existing one.</p>`,
-        'Publish summary',account.id));
+      if (account) careReportForm(account,report);
+      break;
+    }
+    case 'addCareTask': {
+      const form=button.closest('[data-form-action="publishCareReport"]');
+      if (!form || form.dataset.id!==id) break;
+      const choice=$('[data-care-task-choice]',form);
+      const status=$('[data-care-task-status]',form);
+      const task=careTaskOptions(id,form.elements.month.value).find(t=>t.id===choice.value);
+      if (!task) { status.textContent='Choose a completed task first.'; choice.focus(); break; }
+      const line='• '+task.title;
+      const summary=form.elements.summary;
+      if (summary.value.split('\n').includes(line)) {
+        status.textContent='This title is already in your draft.';
+        break;
+      }
+      const next=summary.value.trimEnd()+(summary.value.trim()?'\n':'')+line;
+      if (next.length>6000) { status.textContent='The draft is too long. Shorten it first.'; break; }
+      summary.value=next;
+      form.elements.reviewed.checked=false;
+      choice.value='';
+      status.textContent='Added to the unsent draft. Review the wording before publishing.';
       break;
     }
     case 'newTask': taskForm(null,id); break;
@@ -1215,6 +1272,12 @@ document.addEventListener('submit',async event => {
         due:fields.due,lines:locked ? old.lines : collectLines(form)};
       if (!fields.lines.every(l=>l.description && Number.isSafeInteger(l.quantity) && l.quantity>0 && Number.isSafeInteger(l.unitCents) && l.unitCents>=0) || !fields.lines.some(l=>l.unitCents>0)) throw new Error('Add a description, whole-number quantity, and valid price for every line.');
     }
+    if (action === 'publishCareReport') {
+      if (fields.reviewed!=='on') throw new Error('Review the customer-visible wording before publishing.');
+      // Do not send private checklist selections; only the reviewed text.
+      fields={id:fields.id,month:fields.month,summary:fields.summary,nextSteps:fields.nextSteps,
+        reportId:fields.reportId,reportRevision:fields.reportRevision};
+    }
     if (action === 'recordAgreement') fields.depositCents = dollarsToCents(fields.deposit);
     if (action === 'quoteExtraWork') fields.feeCents = dollarsToCents(fields.fee);
     if (action === 'recordRefund') fields = {id:fields.id,amountCents:dollarsToCents(fields.amount),refundedOn:fields.refundedOn,reference:fields.reference};
@@ -1286,9 +1349,18 @@ document.addEventListener('input',event => {
     $('#clients-results').innerHTML = clientTable(state.data.clients.filter(c=>[c.name,c.email,c.plan,c.website].join(' ').toLowerCase().includes(e.value.toLowerCase())));
   }
   if (e.closest('.invoice-line')) updateTotal();
+  if (['summary','nextSteps','month'].includes(e.name)) {
+    const form=e.closest('[data-form-action="publishCareReport"]');
+    if (form) form.elements.reviewed.checked=false;
+  }
 });
 document.addEventListener('change',async event => {
   const field = event.target;
+  if (field.name==='month' && field.closest('[data-form-action="publishCareReport"]')) {
+    refreshCareTaskOptions(field.form);
+    $('[data-care-task-status]',field.form).textContent='';
+    return;
+  }
   if (field.matches('[data-task-toggle]')) {
     const id = field.dataset.taskToggle;
     const detail = clientDetailId();

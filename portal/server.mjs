@@ -15,6 +15,7 @@ const derive = promisify(scrypt);
 const DAY = 86400000;
 const DEMO_PASSWORD = "Cortelis-sample-2026";
 const now = () => new Date().toISOString();
+// Record actual completion day in studio time. Older completed tasks have no reliable date.
 const studioDate = () => new Intl.DateTimeFormat("sv-SE", {timeZone:"America/Denver",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const hash = value => createHash("sha256").update(value).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
@@ -396,12 +397,16 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         const c = (await requireRecord("clients",body.clientId));
         if ((old.sourceTicketId || old.sourceCareCloseoutId) && old.clientId !== c.id) fail(409,"A linked task must stay with that client.");
         const provenance = old.clientId && old.clientId !== c.id ? {templateKey:null,checklist:null} : {};
-        return { task:(await put("tasks",{...old,...provenance,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status:option(body.status,values.task)})) };
+        const status = option(body.status,values.task);
+        const completedOn = status !== "done" ? null : old.status === "done" ? (old.clientId === c.id ? old.completedOn || null : null) : studioDate();
+        return { task:(await put("tasks",{...old,...provenance,clientId:c.id,title:str(body.title,180,"Task"),due:date(body.due,"Due date"),status,completedOn})) };
       }
       case "taskStatus": {
         owner(user);
         const t = (await requireRecord("tasks",body.id));
-        return {task:(await put("tasks",{...t,status:option(body.status,values.task)}))};
+        const status = option(body.status,values.task);
+        const completedOn = status !== "done" ? null : t.status === "done" ? t.completedOn || null : studioDate();
+        return {task:(await put("tasks",{...t,status,completedOn}))};
       }
       case "deleteTask": {
         owner(user);
@@ -419,8 +424,13 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
         const nextSteps = str(body.nextSteps,2500,"Next steps",false);
         return await transaction(async () => {
           const existing = (await list("careReports",client.id)).find(report=>report.month===month);
+          // A new report must never silently overwrite a previously published month.
+          // Legacy records have no revision; the first deliberate edit assigns one.
+          if (existing && (body.reportId !== existing.id || String(body.reportRevision || "") !== String(existing.revision || "")))
+            fail(409,"This month already has a summary or it changed since you opened it. Copy your draft, cancel and reopen Edit summary before publishing.");
+          if (!existing && body.reportId) fail(409,"That summary is no longer current. Copy your draft and reopen the client’s summaries.");
           return {report:await put("careReports",{
-            ...existing, clientId:client.id, month, summary, nextSteps,
+            ...existing, clientId:client.id, month, summary, nextSteps,revision:randomUUID(),
             publishedAt:existing?.publishedAt || now()
           })};
         });

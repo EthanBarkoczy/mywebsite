@@ -226,7 +226,11 @@ test("first-client rehearsal across protected workspace and branded client porta
     const report = {id:first.id,month:"2024-01",summary:"Updated website hours.",nextSteps:"Send spring hours."};
     const published = await action("publishCareReport",report);
     assert.equal(published.status,200);
-    const revised = await action("publishCareReport",{...report,summary:"Updated website hours and tested contact form."});
+    assert.equal((await action("publishCareReport",{...report,summary:"Accidental overwrite"})).status,409);
+    assert.equal((await action("publishCareReport",{...report,reportId:published.data.report.id,reportRevision:"stale",summary:"Stale overwrite"})).status,409);
+    const revised = await action("publishCareReport",{...report,reportId:published.data.report.id,reportRevision:published.data.report.revision,summary:"Updated website hours and tested contact form."});
+    assert.equal(revised.status,200);
+    assert.equal((await action("publishCareReport",{...report,reportId:published.data.report.id,reportRevision:published.data.report.revision})).status,409);
     assert.equal(revised.data.report.id,published.data.report.id);
     assert.equal((await c("/api/data",null,first.cookie)).data.careReports.length,1);
     assert.deepEqual((await c("/api/data",null,second.cookie)).data.careReports,[]);

@@ -63,8 +63,13 @@ for (const backend of ["SQLite","Postgres"]) test(backend + " end-to-end workflo
     const checklist=(await data(p,o)).body.tasks.filter(task=>task.clientId===c2Id);
     assert.equal(checklist.length,14);
     assert.equal((await action(p,o,"applyChecklist",{clientId:c2Id,template:"both"})).body.added,0);
-    assert.equal((await action(p,o,"taskStatus",{id:checklist[0].id,status:"done"})).body.task.status,"done");
-    assert.equal((await action(p,o,"taskStatus",{id:checklist[0].id,status:"todo"})).body.task.status,"todo");
+    const completed=(await action(p,o,"taskStatus",{id:checklist[0].id,status:"done"})).body.task;
+    assert.equal(completed.status,"done");
+    assert.match(completed.completedOn,/^\d{4}-\d{2}-\d{2}$/);
+    assert.equal((await action(p,o,"taskStatus",{id:checklist[0].id,status:"done"})).body.task.completedOn,completed.completedOn);
+    const reopened=(await action(p,o,"taskStatus",{id:checklist[0].id,status:"todo"})).body.task;
+    assert.equal(reopened.status,"todo");
+    assert.equal(reopened.completedOn,null);
     const customized=(await action(p,o,"saveTask",{id:checklist[0].id,clientId:c2Id,title:"Custom check",due:"",status:"todo"})).body.task;
     assert.equal(customized.title,"Custom check");
     assert.equal((await action(p,o,"deleteTask",{id:checklist[1].id})).status,200);
