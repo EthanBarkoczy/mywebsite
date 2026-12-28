@@ -20,18 +20,21 @@
 <!-- This demo view also links to its counterpart. It is not a real login or reservation system. -->
 <main id="main" class="wrap app-main">
 <div class="app-intro"><p class="eyebrow"><i></i> Owner view preview</p><h1>Appointments.</h1><p>Review requests, update your schedule, and keep notes for each visit.</p></div>
-<p class="demo-banner"><strong>Demo only.</strong> This dashboard has no owner login. It shows sample records and requests created in this browser. Nothing is sent or synced.</p>
+<p class="demo-banner"><strong>Demo only.</strong> This dashboard has no owner login. It shows sample records and requests created in this browser. Nothing is sent to the business. Changes are saved in this browser until you reset the demo or clear site storage.</p>
+<section class="demo-walkthrough panel" aria-label="Customer and owner walkthrough"><p class="eyebrow"><i></i> Continue the walkthrough</p><h2>2. Review the customer request</h2><p id="latest-guide">Try making a request in the customer demo, then come back to review it here.</p><div class="form-actions"><button type="button" class="button" id="open-latest" hidden>Open latest demo request</button><a class="plain demo-next" href="booking.html#next">Return to customer booking</a></div><p class="notice" id="walkthrough-status" role="status" aria-atomic="true"></p></section>
 <section class="metrics" aria-label="Appointment totals">
 <div><span>Pending</span><strong id="pending-count">0</strong></div><div><span>Confirmed</span><strong id="confirmed-count">0</strong></div><div><span>Blocked slots</span><strong id="blocked-count">0</strong></div>
 </section>
 <div class="dashboard-grid">
-<section class="panel" aria-labelledby="requests-title"><div class="panel-head"><h2 id="requests-title">Appointment requests</h2><label>Status filter<select id="status-filter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="confirmed">Confirmed</option><option value="declined">Declined</option><option value="cancelled">Cancelled</option></select></label></div>
+<section class="panel" aria-labelledby="requests-title"><div class="panel-head"><h2 id="requests-title" tabindex="-1">Appointment requests</h2><label>Status filter<select id="status-filter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="confirmed">Confirmed</option><option value="declined">Declined</option><option value="cancelled">Cancelled</option></select></label></div>
 <!-- Appointments are generated here by appointments.js. Edit card markup in cardFor(), not by pasting example records into this page. -->
 <p class="notice" id="owner-status" role="status"></p><div id="request-list"></div><noscript><p>Enable JavaScript to try the owner dashboard.</p></noscript></section>
 <aside class="panel" aria-labelledby="availability-title"><p class="eyebrow"><i></i> Availability</p><h2 id="availability-title">Block a time</h2><p>Blocked times won’t appear on the customer form in this browser.</p>
 <form id="block-form"><fieldset id="block-fields" disabled><legend class="sr">Block a time</legend><label>Day<select id="block-date" required></select></label><label>Time <span class="muted">(Mountain)</span><select id="block-time" required></select></label><button type="submit" class="button">Block this slot</button></fieldset></form>
 <div id="blocked-list"></div>
-</aside></div></main>
+</aside></div>
+<section class="demo-reset panel" aria-labelledby="reset-title" hidden id="demo-reset"><h2 id="reset-title">Try again from the beginning</h2><p>Reset restores the two fictional appointments and clears every demo request, note and blocked time saved in this browser. No other site data is affected.</p><button class="plain" type="button" id="reset-demo">Reset appointment demo</button><p class="notice" id="reset-status" role="status" aria-atomic="true"></p></section>
+</main>
 <footer class="sitefooter"><div class="wrap">Unofficial concept by <a href="../../examples.html">Flourish Web Studio</a>.</div></footer>
 <script src="menu.js" defer></script>
 <script src="appointments.js" defer></script>

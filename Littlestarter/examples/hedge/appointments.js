@@ -93,6 +93,20 @@ function updateTimes(dateSelect,timeSelect,data,exclude,prefer) {
 }
 function appError(id) { setText(id,'Browser storage is unavailable. Enable site storage to use the demo. No request was sent.'); }
 
+// Reset only this demo's single key, never the rest of the site's storage.
+// A separate explicit confirmation is needed because all local demo edits are lost.
+function setupReset(afterReset) {
+  $('demo-reset').hidden=false;
+  $('reset-demo').addEventListener('click', () => {
+    if (!window.confirm('Reset the appointment demo? All saved demo requests, notes and blocked times in this browser will be replaced by the two original sample appointments.')) return;
+    try {
+      saveState(freshState());
+      afterReset();
+      setText('reset-status','Demo reset. The original two sample appointments are ready.');
+    } catch { appError('reset-status'); }
+  });
+}
+
 // CUSTOMER VIEW: create a pending request and show the last request’s status.
 function setupBooking() {
   const date=$('book-date'), time=$('book-time'), form=$('booking-form');
@@ -134,13 +148,20 @@ function setupBooking() {
       data.latest=id;
       saveState(data);
       form.reset(); refresh();
-      setText('booking-status','Demo request saved. Open the dashboard to review it. Nothing was sent.');
+      setText('booking-status','Demo request saved. Review this request in the owner demo. Nothing was sent.');
+      $('receipt-heading').focus();
     } catch { appError('booking-status'); }
   });
   // storage fires in other tabs on the same origin; pageshow also refreshes
   // a page brought back from the browser’s back/forward cache.
-  window.addEventListener('storage',event => { if (event.key === stateKey || event.key === null) refresh(); });
+  window.addEventListener('storage',event => {
+    if (event.key !== stateKey && event.key !== null) return;
+    refresh();
+    // Don't clear unsaved inputs in a second tab. Only the saved receipt updates.
+    setText('booking-status','Saved demo records changed in another tab. Review the latest status before continuing.');
+  });
   window.addEventListener('pageshow',refresh);
+  setupReset(() => { form.reset(); setText('booking-status',''); refresh(); });
   refresh();
 }
 
@@ -171,6 +192,7 @@ function setupOwner() {
     const summary=el('summary','request-summary');
     const title=el('span','request-title');
     title.append(el('strong','',row.name),el('span','muted',dayName(row.date)+' · '+clock(row.time)+' Mountain · '+row.purpose));
+    if (row.id===data.latest) title.append(el('span','latest-label','Latest customer demo request'));
     summary.append(title,el('span','pill '+row.status,statuses[row.status]));
     const body=el('div','request-body');
     const contact=el('p',''); contact.append(el('strong','','Email: '),document.createTextNode(row.email + (row.sample ? ' (sample record)' : '')));
@@ -231,6 +253,11 @@ function setupOwner() {
       setText('pending-count',data.requests.filter(r=>r.status==='pending').length);
       setText('confirmed-count',data.requests.filter(r=>r.status==='confirmed').length);
       setText('blocked-count',data.blocked.length);
+      const latest=data.requests.find(row=>row.id===data.latest);
+      $('open-latest').hidden=!latest;
+      setText('latest-guide',latest
+        ? 'The latest customer request is '+statuses[latest.status].toLowerCase()+'. Review it below, then return to the customer view to see the changes.'
+        : 'Try making a request in the customer demo, then come back to review it here.');
       const items=data.requests.filter(row=>filter.value==='all'||row.status===filter.value);
       list.replaceChildren(...items.map(row=>cardFor(row,data,openId)));
       if (!items.length) list.append(el('p','empty','No appointments match this filter.'));
@@ -254,6 +281,22 @@ function setupOwner() {
       }
     } catch { appError('owner-status'); }
   }
+  // The booking link contains a fixed view flag, not a name, note or request ID.
+  // Look up the latest request from this browser only, clear a conflicting filter,
+  // and open exactly that card. Other records and the schedule remain unchanged.
+  function openLatest() {
+    try {
+      const data=readState(), latest=data.requests.find(row=>row.id===data.latest);
+      if (!latest) {
+        setText('walkthrough-status','No customer demo request yet. Start in the customer booking view.');
+        return;
+      }
+      filter.value='all';
+      refresh(latest.id);
+      report('Latest customer demo request opened.',latest.id);
+    } catch { appError('walkthrough-status'); }
+  }
+  $('open-latest').addEventListener('click',openLatest);
   filter.addEventListener('change',()=>refresh());
   blockDate.addEventListener('change',()=> {
     try { blockSubmit.disabled=!updateTimes(blockDate,blockTime,readState()); }
@@ -271,9 +314,20 @@ function setupOwner() {
       report('Time blocked and removed from the customer demo.');
     } catch { appError('owner-status'); }
   });
-  window.addEventListener('storage',event=>{ if(event.key===stateKey || event.key===null) refresh(); });
-  window.addEventListener('pageshow',()=>refresh());
+  window.addEventListener('storage',event=>{
+    if(event.key!==stateKey && event.key!==null) return;
+    refresh();
+    setText('owner-status','Saved demo records changed in another tab. Review the current requests before continuing.');
+  });
+  // A bfcache/history refresh must not collapse the card just opened by the walkthrough.
+  window.addEventListener('pageshow', event=>{ if (event.persisted) refresh(); });
+  setupReset(() => {
+    filter.value='all';
+    setText('owner-status',''); setText('walkthrough-status','');
+    refresh();
+  });
   refresh();
+  if (new URLSearchParams(location.search).get('view')==='latest') openLatest();
 }
 
 // data-page on <body> selects which of the two screens this file initializes.

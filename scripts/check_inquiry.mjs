@@ -352,3 +352,21 @@ test('project roadmap directs new builds and redesigns without requiring prepara
     assert.match(prep,/What should I have ready\?/);
     assert.doesNotMatch(prep,/<input|<form|<button|<textarea/);
 });
+
+test('appointment walkthrough uses a fixed browser-only handoff and deliberate scoped reset',()=>{
+    const booking=read('examples/hedge/booking.html');
+    const owner=read('examples/hedge/owner.html');
+    const script=read('examples/hedge/appointments.js');
+    assert.match(booking,/href="owner\.html\?view=latest#requests-title">Review this request in the owner demo/);
+    assert.match(owner,/id="open-latest" hidden/);
+    assert.match(owner,/href="booking\.html#next">Return to customer booking/);
+    for (const page of [booking,owner]) {
+        assert.match(page,/hidden id="demo-reset"/);
+        assert.match(page,/id="reset-demo"/);
+        assert.match(page,/id="reset-status" role="status"/);
+    }
+    assert.match(script,/if \(!window\.confirm\([^\n]+\)\) return;/);
+    assert.match(script,/saveState\(freshState\(\)\)/);
+    assert.doesNotMatch(script,/localStorage\.clear\(/);
+    assert.match(script,/new URLSearchParams\(location\.search\)\.get\('view'\)==='latest'/);
+});

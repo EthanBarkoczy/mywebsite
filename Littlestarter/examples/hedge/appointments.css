@@ -344,3 +344,35 @@ label {
         font-size: .875rem;
     }
 }
+
+
+/* Walkthrough actions live next to the result, so a phone visitor can
+   continue without finding a second link in the collapsed navigation. */
+.demo-walkthrough {
+    margin-bottom: 1rem;
+}
+.demo-walkthrough .form-actions {
+    margin-top: .85rem;
+}
+.demo-next {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block: .55rem;
+    text-decoration: none;
+}
+.demo-instruction {
+    color: #5b5142;
+    margin-bottom: .75rem;
+}
+.latest-label {
+    color: #4a411f;
+    font-size: .8rem;
+    font-weight: 700;
+}
+.demo-reset {
+    margin-top: 1.5rem;
+}
+.demo-reset button {
+    margin-top: .85rem;
+}
