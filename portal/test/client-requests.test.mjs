@@ -168,3 +168,41 @@ test('review recovery keeps feedback scoped, does not reselect a decision, and b
   assert.match(render(),/could not confirm whether your decision was saved/);
   assert.ok(requests.every(r=>!r.method));
 });
+
+test('monthly care summary links stay scoped and questions have no implicit send or fee approval',async()=>{
+  const view={addEventListener(){},setAttribute(){},querySelector(){}};
+  const generic={addEventListener(){}};
+  const location={hash:'#overview',replace(path){assert.fail(path);}};
+  const report={id:'report/one',clientId:'client',month:'2026-11',summary:'Updated <hours>',nextSteps:'Confirm hours'};
+  const past={id:'past',clientId:'client',month:'2026-10',summary:'Older report'};
+  const ticket={id:'question',clientId:'client',careReportId:report.id,subject:'Care summary: 2026-11',body:'Can you update <hours>?',status:'open'};
+  const data={clients:[{id:'client',name:'Fixture'}],careReports:[past,report],tickets:[ticket,{id:'old',clientId:'client',careReportId:'past',subject:'Other month',body:'Other month question',status:'open'}],messages:[]};
+  const calls=[];
+  const sandbox={URL,location,window:{addEventListener(){}},document:{
+    querySelector(sel){return sel==='#view'?view:generic;},querySelectorAll(){return [];},
+  },async fetch(path,options){
+    calls.push(options?.method);
+    return {ok:true,status:200,async json(){return path==='/api/me'?{user:{role:'client',name:'Fixture'}}:data;}};
+  }};
+  await runInNewContext(app,sandbox);
+  const render=()=>{runInNewContext('render()',sandbox);return view.innerHTML;};
+  assert.match(view.innerHTML,/href="#care\/report%2Fone">Read the November 2026 care summary/);
+  location.hash='#care';
+  assert.match(render(),/View November 2026 summary and questions/);
+  location.hash='#care/report%2Fone';
+  let markup=render();
+  assert.match(markup,/Updated &lt;hours&gt;[\s\S]*Confirm hours[\s\S]*Can you update &lt;hours&gt;\?/);
+  assert.match(markup,/data-care-question="true"/);
+  assert.match(markup,/not approval of additional work or a payment/);
+  assert.doesNotMatch(markup,/Other month question|Older report|Updated <hours>/);
+  runInNewContext("careQuestionDrafts.set('report/one',{id:'private-ref',body:'Original <question>'})",sandbox);
+  assert.match(render(),/readonly>Original &lt;question&gt;[\s\S]*Retry this question/);
+  location.hash='#care/past';
+  assert.doesNotMatch(render(),/Original &lt;question&gt;|Can you update/);
+  location.hash='#requests/question';
+  assert.match(render(),/href="#care\/report%2Fone">Related care summary: November 2026/);
+  location.hash='#care/foreign';
+  assert.match(render(),/Summary unavailable/);
+  assert.doesNotMatch(view.innerHTML,/data-care-question|Updated &lt;hours&gt;|Original &lt;question&gt;/);
+  assert.ok(calls.every(x=>!x));
+});

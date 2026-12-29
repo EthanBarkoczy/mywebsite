@@ -461,6 +461,28 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       }
       case "newTicket": {
         clientUser(user);
+        // A care question belongs to an existing published report for the signed-in
+        // client. Derive the subject and month from that record, not caller input.
+        // The question is still a normal support conversation, never a report edit.
+        if (body.careReportId !== undefined) {
+          const report = await requireRecord("careReports",body.careReportId,user);
+          if (!report.publishedAt) fail(404,"Not found.");
+          const details = str(body.body,6000,"Your question or update");
+          const questionId = str(body.careQuestionId,128,"Question reference");
+          // The tab retains this reference across a failed response, so retrying
+          // the exact same question can recover the original conversation.
+          const existing = (await list("tickets",user.clientId)).find(t=>t.source==="portal" &&
+            t.careReportId===report.id && t.careQuestionId===questionId);
+          if (existing) {
+            if (existing.body!==details) fail(409,"This question was already saved. Open its conversation to add new details.");
+            return {ticket:existing,created:false};
+          }
+          return {ticket:await put("tickets",{
+            clientId:user.clientId, careReportId:report.id,careReportMonth:report.month,careQuestionId:questionId,
+            subject:"Care summary: "+report.month, body:details,category:"question",
+            page:null, requestedBy:null,status:"open",source:"portal",from:user.email
+          }),created:true};
+        }
         const category = option(body.category ?? "question", ["content","broken","question"]);
         const page = website(body.page);
         const requestedBy = date(body.requestedBy,"Requested date");

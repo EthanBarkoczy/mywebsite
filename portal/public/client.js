@@ -17,6 +17,9 @@ let pending = false;
 let loadingError = false;
 // Unsent review feedback is kept only in this tab, scoped to the exact request.
 const reviewRecoveries = new Map();
+// Per-report unsent question references stay in this tab only. Reuse after an
+// uncertain response to recover the original ticket rather than duplicate it.
+const careQuestionDrafts = new Map();
 
 // Only server-returned, escaped text goes into the templates. Links are separately checked.
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
@@ -106,7 +109,7 @@ function overview() {
     '<p><a class="text-link" href="#requests">See all requests</a></p></section></div>' +
     (client?.plan || latestReport ? '<section class="card plan-summary"><h2>Website care</h2>' +
       (client?.plan ? '<p>' + escape(client.plan) + '</p>' : '') +
-      (latestReport ? '<p><a class="text-link" href="#care">Read the ' + escape(reportMonth(latestReport)) + ' care summary</a></p>' : '') +
+      (latestReport ? '<p><a class="text-link" href="' + escape(careReportLink(latestReport)) + '">Read the ' + escape(reportMonth(latestReport)) + ' care summary</a></p>' : '') +
       '</section>' : '');
 }
 function reportMonth(report) {
@@ -116,13 +119,56 @@ function reportMonth(report) {
 function sortedReports() {
   return [...data.careReports].sort((a, b) => b.month.localeCompare(a.month));
 }
+function careReportLink(report) {
+  return '#care/' + encodeURIComponent(report.id);
+}
+function careReportFor(ticket) {
+  // Match only the reports already permitted by the server.
+  return data.careReports.find(report=>report.id===ticket.careReportId && report.clientId===ticket.clientId);
+}
+function selectedCareReport() {
+  return data.careReports.find(report=>careReportLink(report)===location.hash);
+}
+function careContent(report) {
+  return '<h2>Work completed</h2><p class="prose">' + escape(report.summary) + '</p>' +
+    (report.nextSteps ? '<h3>Next steps or client input</h3><p class="prose">' + escape(report.nextSteps) + '</p>' : '');
+}
+function careQuestionRow(item) {
+  const excerpt = String(item.body || '').replace(/\s+/g,' ').trim();
+  const preview = excerpt.length > 120 ? excerpt.slice(0,117)+'…' : excerpt;
+  return '<li><div class="row-head"><a class="text-link" href="' + escape(ticketLink(item)) + '">' +
+    escape(preview || item.subject) + '</a>' + pill(requestStatus(item)) + '</div><p class="meta">' +
+    escape(date(item.createdAt)) + '</p></li>';
+}
+function careQuestions(report) {
+  return newest(data.tickets.filter(ticket=>ticket.careReportId===report.id && ticket.clientId===report.clientId));
+}
 function care() {
   const reports = sortedReports();
+  if (location.hash.startsWith('#care/')) {
+    const report = selectedCareReport();
+    const back = '<p class="request-back"><a class="text-link" href="#care">Back to all care summaries</a></p>';
+    if (!report) return pageTitle('Summary unavailable','This summary isn’t available in your workspace.') + back;
+    const questions = careQuestions(report);
+    const draft = careQuestionDrafts.get(report.id);
+    return pageTitle(escape(reportMonth(report)) + ' care summary','Review your website work and ask Flourish about this month.') + back +
+      '<div class="stack"><article class="card care-report">' + careContent(report) + '</article>' +
+      '<section class="card"><h2>Questions about this summary</h2>' +
+      (questions.length ? '<ul class="rows">' + questions.map(careQuestionRow).join('') +
+        '</ul><p class="card-intro">Use an existing conversation to continue the same question.</p>' : empty('No questions about this summary yet.')) + '</section>' +
+      '<section class="card care-report"><h2>' + (questions.length ? 'Start a separate question' : 'Ask a question or send an update') +
+      '</h2><p class="card-intro">The studio will see which month this relates to. This creates a support conversation, not approval of additional work or a payment.</p>' +
+      (draft ? '<p class="field-note">The previous send could not be confirmed. Retry this unchanged question to recover or create its conversation without duplication.</p>' : '') +
+      '<form class="stack" data-action="newTicket" data-care-question="true"><label>Your question or update<textarea name="body" required rows="4" maxlength="6000"' +
+      (draft ? ' readonly' : '') + '>' + escape(draft?.body || '') + '</textarea></label><div><button class="button primary" type="submit">' +
+      (draft ? 'Retry this question' : 'Send to Flourish') + '</button></div></form>' +
+      '<p class="field-note">Check the conversation for a reply. No email or appointment is sent automatically.</p></section></div>';
+  }
   return pageTitle('Website care', 'See the work completed on your website each month.') +
     (reports.length ? '<div class="stack">' + reports.map((report) =>
-      '<article class="card"><h2>' + escape(reportMonth(report)) + '</h2><p class="prose">' +
-      escape(report.summary) + '</p>' + (report.nextSteps ? '<h3>Next steps</h3><p class="prose">' +
-        escape(report.nextSteps) + '</p>' : '') + '</article>').join('') + '</div>' :
+      '<article class="card care-report"><p class="eyebrow">' + escape(reportMonth(report)) + '</p>' +
+      careContent(report) + '<p><a class="button" href="' + escape(careReportLink(report)) + '">View ' +
+        escape(reportMonth(report)) + ' summary and questions</a></p></article>').join('') + '</div>' :
       empty('Your care summaries will appear here when they’re published.'));
 }
 function reviewDecision(ticket) {
@@ -202,8 +248,9 @@ function activeRequest() {
 }
 function thread(ticket) {
   const page = publicWebsite(ticket.page);
+  const report = careReportFor(ticket);
   const replies = newest(data.messages.filter((m) => m.ticketId === ticket.id && !m.internal)).reverse();
-  return reviewRecoveryPanel(ticket) + requestGuide(ticket) + '<article class="card thread"><h2>Conversation</h2><p>' + pill(requestStatus(ticket)) +
+  return (report ? '<p class="request-back"><a class="text-link" href="' + escape(careReportLink(report)) + '">Related care summary: ' + escape(reportMonth(report)) + '</a></p>' : '') + reviewRecoveryPanel(ticket) + requestGuide(ticket) + '<article class="card thread"><h2>Conversation</h2><p>' + pill(requestStatus(ticket)) +
     '</p><p class="meta">Opened ' + escape(date(ticket.createdAt)) +
     (ticket.requestedBy ? ' · Requested by ' + escape(date(ticket.requestedBy)) : '') + '</p>' +
     (ticket.statusChangedAt ? '<p class="meta">Status updated ' + escape(activityDate(ticket.statusChangedAt)) + '</p>' : '') +
@@ -384,7 +431,7 @@ async function start() {
       return;
     }
     await refresh();
-    render(location.hash.startsWith('#requests/'));
+    render(location.hash.startsWith('#requests/') || location.hash.startsWith('#care/'));
   } catch {
     loadingError = true;
     view.innerHTML = empty('Your workspace could not be loaded.') + '<p><button class="button" type="button" id="try-again">Try again</button></p>';
@@ -506,6 +553,20 @@ view.addEventListener('submit', async (event) => {
     payload.body = 'Meeting: ' + item.title + '\nCurrent time: ' +
       (confirmedSlot(item) || 'No exact time posted') + '\n\nProposed time(s): ' + payload.body;
   }
+  if (form.dataset.careQuestion) {
+    const report = selectedCareReport();
+    if (!report) return showNotice('This summary is no longer available here.', true);
+    const existing = careQuestionDrafts.get(report.id);
+    // If a response was lost, keep the exact text and reference for a safe retry.
+    const draft = existing || {id:crypto.randomUUID(),body:payload.body};
+    if (existing && existing.body!==payload.body) {
+      showNotice('Your previous question may already have been saved. Restore the original text to check it, or reload and check the conversations before sending a separate question.', true);
+      return;
+    }
+    careQuestionDrafts.set(report.id,draft);
+    payload.careReportId=report.id;
+    payload.careQuestionId=draft.id;
+  }
   if (form.dataset.id) payload.id = form.dataset.id;
   showNotice('');
   pending = true;
@@ -515,14 +576,15 @@ view.addEventListener('submit', async (event) => {
     const result = await request('/api/action', { action, ...payload });
     if (!result) return;
     saved = true;
+    if (form.dataset.careQuestion) careQuestionDrafts.delete(payload.careReportId);
     if (action === 'decideReview') reviewRecoveries.delete(payload.id);
     // Clear the form only once the server accepts the action, even if the refresh fails.
     form.reset();
     await refresh();
-    if (action === 'newTicket' && result.ticket?.id && current() === 'requests')
+    if (action === 'newTicket' && result.ticket?.id && (current() === 'requests' || (form.dataset.careQuestion && selectedCareReport()?.id===payload.careReportId)))
       history.pushState(null, '', ticketLink(result.ticket));
     render(true);
-    showNotice(form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
+    showNotice(form.dataset.careQuestion ? (result.created===false ? 'Opened your existing care question. Nothing was duplicated.' : 'Your care question was submitted.') : form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
   } catch (err) {
     // A stale version or uncertain response needs a read-only check, not a
     // blind resend. Explicitly separate old feedback from the new decision.
@@ -534,6 +596,18 @@ view.addEventListener('submit', async (event) => {
         view.querySelector('#review-recovery-heading')?.focus();
       }
       return;
+    }
+    if (form.dataset.careQuestion && !saved) {
+      if (!uncertain) {
+        careQuestionDrafts.delete(payload.careReportId);
+        form.elements.body.readOnly=false;
+        button.textContent='Send to Flourish';
+      }
+      else {
+        if (selectedCareReport()?.id===payload.careReportId) render(true);
+        showNotice('The portal could not confirm whether this question was saved. Retry the same text to open or save the conversation without duplicating it.', true);
+        return;
+      }
     }
     showNotice(saved ? 'Saved, but the workspace could not refresh. Reload to see the update.' :
       err instanceof SyntaxError || err instanceof TypeError ? 'Could not reach the portal. Please try again.' : err.message, true);

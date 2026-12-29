@@ -237,6 +237,36 @@ test("first-client rehearsal across protected workspace and branded client porta
     assert.equal((await c("/api/action",{...report,action:"publishCareReport"},first.cookie)).status,403);
     const modifyReport = await limited.query("UPDATE public.records SET data=data WHERE id=$1",[published.data.report.id]);
     assert.equal(modifyReport.rowCount,0);
+    // Clients may open a question about their own published summary only.
+    // The restricted client role writes a normal scoped ticket; provider calls
+    // and report contents are untouched. A lost response can safely retry.
+    const careQuestion = {action:"newTicket",careReportId:published.data.report.id,
+      careQuestionId:"fictional-request-ref",subject:"Caller cannot override subject",category:"content",
+      body:"Here are our spring hours."};
+    assert.equal((await c("/api/action",careQuestion,second.cookie)).status,404);
+    assert.equal((await c("/api/action",{...careQuestion,careReportId:"missing"},first.cookie)).status,404);
+    assert.equal((await c("/api/action",{...careQuestion,body:" "},first.cookie)).status,400);
+    assert.equal((await c("/api/action",{...careQuestion,careQuestionId:""},first.cookie)).status,400);
+    const simultaneous=await Promise.all([
+      c("/api/action",careQuestion,first.cookie),c("/api/action",careQuestion,first.cookie)
+    ]);
+    assert.deepEqual(simultaneous.map(q=>q.status),[200,200]);
+    const question=simultaneous[0].data.ticket;
+    assert.equal(simultaneous[1].data.ticket.id,question.id);
+    assert.deepEqual(simultaneous.map(q=>q.data.created).sort(),[false,true]);
+    assert.equal(question.clientId,first.id);
+    assert.equal(question.subject,"Care summary: 2024-01");
+    assert.equal(question.category,"question");
+    assert.equal(question.careReportMonth,"2024-01");
+    assert.equal(question.careReportId,published.data.report.id);
+    assert.equal(question.body,careQuestion.body);
+    assert.equal((await c("/api/action",{...careQuestion,body:"Different text"},first.cookie)).status,409);
+    assert.equal((await c("/api/data",null,first.cookie)).data.tickets.filter(t=>t.careReportId===question.careReportId).length,1);
+    assert.equal((await c("/api/data",null,second.cookie)).data.tickets.some(t=>t.id===question.id),false);
+    assert.equal((await c("/api/action",{action:"reply",id:question.id,body:"Cross-account reply"},second.cookie)).status,404);
+    assert.equal((await action("reply",{id:question.id,body:"Thank you for the update",internal:false})).status,200);
+    assert.equal((await c("/api/data",null,first.cookie)).data.careReports[0].summary,revised.data.report.summary);
+    assert.equal(messages.length,1);
 
     // A valid signature isn't proof that the amount and invoice match.
     const paidAt=Math.floor(Date.now()/1000);

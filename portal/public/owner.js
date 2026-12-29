@@ -86,13 +86,27 @@ async function api(path,body) {
 // Client details get their own hash route, so refresh and Back work naturally.
 function currentHash() { return inSet(location.hash.slice(1).split('/')[0],Object.keys(labels)) || 'overview'; }
 function clientDetailId() {
-  const raw = location.hash.match(/^#clients\/([^/]+)(?:\/(?:closeout|kickoff))?$/)?.[1];
+  const raw = location.hash.match(/^#clients\/([^/]+)(?:\/(?:closeout|kickoff|care\/[^/]+))?$/)?.[1];
   try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
 }
 function clientHref(id) { return '#clients/'+encodeURIComponent(id); }
 function closeoutHref(id) { return clientHref(id)+'/closeout'; }
 function kickoffHref(id) { return clientHref(id)+'/kickoff'; }
+function careSummaryHref(report) { return clientHref(report.clientId)+'/care/'+encodeURIComponent(report.id); }
+function careSummaryFor(ticket) {
+  return state.data.careReports.find(report=>report.id===ticket.careReportId && report.clientId===ticket.clientId && report.publishedAt);
+}
+function careReportQuestions(report) {
+  return sortedNewest(state.data.tickets.filter(ticket=>ticket.source==='portal' &&
+    ticket.careReportId===report.id && ticket.clientId===report.clientId));
+}
 function focusClientGuideRoute() {
+  const reportRoute=location.hash.match(/^#clients\/[^/]+\/care\/[^/]+$/);
+  if (reportRoute) {
+    const report=state.data.careReports.find(report=>careSummaryHref(report)===location.hash && report.clientId===clientDetailId());
+    const heading=report && [...view.querySelectorAll('[data-care-heading]')].find(el=>el.dataset.careHeading===report.id);
+    if (heading) { heading.focus(); return true; }
+  }
   const guide=location.hash.match(/^#clients\/[^/]+\/(closeout|kickoff)$/)?.[1];
   if (!guide || !client(clientDetailId())) return false;
   const heading=$(guide==='closeout' ? '#care-closeout-heading' : '#kickoff-heading');
@@ -279,6 +293,7 @@ function inquiryHandoff(t) {
 function ticketDetail(t) {
   if (!t) return empty('No ticket selected','Select a request to read the conversation.');
   const emailTicket = t.source === 'email';
+  const relatedReport = !emailTicket && careSummaryFor(t);
   const thread = state.data.messages.filter(m=>String(m.ticketId)===String(t.id)).sort((x,y)=>String(x.createdAt||'').localeCompare(String(y.createdAt||'')));
   const linked = t.clientId && state.data.tasks.find(task=>task.sourceTicketId===t.id && task.clientId===t.clientId);
   const decision = reviewResult(t);
@@ -292,6 +307,7 @@ function ticketDetail(t) {
     ${next.command ? actionButton(next.command,next.action || next.label,t.id,'') : next.href ?
       (next.href === '#request-reply' ? actionButton('focusReply',next.action,t.id,'') : `<a class="button" href="${html(next.href)}">${html(next.action)}</a>`) : ''}
   </div>
+  ${relatedReport ? `<div class="linked-work"><span class="eyebrow">Related care summary</span><h3>${html(fmtDate(relatedReport.month+'-01',{month:'long',year:'numeric'}))}</h3><a href="${html(careSummaryHref(relatedReport))}">Open the published summary</a><p class="meta">This is a support question, not an approval or change to the care plan.</p></div>` : ''}
   ${inquiryHandoff(t)}
   <details class="request-tools"${state.data.extraWork.some(q=>q.ticketId===t.id) ? ' open' : ''}><summary>Request details and actions</summary>
   <div class="actions"><label>Request status<select id="ticket-status" data-id="${html(t.id)}">${options(statusOptions,t.status)}</select></label>${emailTicket ? `<label>Organize under a client<select id="ticket-client" data-id="${html(t.id)}">${clientsOptions(t.clientId,'Unassigned')}</select></label>` : ''}</div>
@@ -566,8 +582,9 @@ function clientDetail(c) {
     agreementSection(c,tasks)+careCloseoutSection(c)+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading" tabindex="-1">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
     ${checklistNext(c,tasks)}<div class="filter-bar"><label>Show tasks<select id="checklist-filter">${[['all','All tasks'],['remaining','Still to do'],['done','Completed']].map(([key,name])=>option(key,name,state.checklistFilter)).join('')}</select></label></div>${rows}</section>`+
     section('Published care summaries',reports.length ? `<ul class="list">${reports.map(report=>
-      `<li class="row"><div class="row-main"><strong>${html(fmtDate(report.month+'-01',{month:'long',year:'numeric'}))}</strong>
-      ${paragraph(report.summary)}${report.nextSteps ? paragraph(report.nextSteps) : ''}</div>
+      `<li class="row"><div class="row-main"><h3 tabindex="-1" data-care-heading="${html(report.id)}">${html(fmtDate(report.month+'-01',{month:'long',year:'numeric'}))}</h3>
+      ${paragraph(report.summary)}${report.nextSteps ? '<p class="meta">Next steps or client input</p>'+paragraph(report.nextSteps) : ''}
+      ${careReportQuestions(report).length ? `<p class="meta">Related questions</p><ul class="list">${careReportQuestions(report).map(t=>row(String(t.body || t.subject).replace(/\s+/g,' ').slice(0,120),label(t.status)+' · '+fmtDate(t.createdAt),'',ticketHref(t.id))).join('')}</ul>` : ''}</div>
       ${actionButton('editCareReport','Edit summary',report.id)}</li>`).join('')}</ul>` :
       empty('No reports yet','Prepare a summary from completed tasks or write your own. Nothing is shared until you publish.'),actionButton('newCareReport','Prepare summary',c.id));
 }

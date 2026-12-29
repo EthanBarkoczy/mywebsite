@@ -160,3 +160,9 @@ textarea { min-height: 6rem; resize: vertical; }
 .review-recovery label { margin-top: .9rem; }
 .review-recovery textarea[readonly] { background: var(--paper); }
 .review-recovery .inline { justify-content: flex-start; margin-top: .9rem; }
+
+/* Care summaries preserve the studio’s written line breaks; the question
+   action stays in the report card and fits the phone navigation layout. */
+.care-report .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.care-report h3 { margin-top: 1rem; }
+.care-report .button { margin-top: .55rem; }
