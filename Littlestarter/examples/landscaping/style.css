@@ -623,3 +623,14 @@ legend span,label span {
     margin-block-start: .35rem;
     font-weight: 650;
 }
+
+/* Same editable-preview flow, styled with this concept's own palette. */
+.demo-hint {
+    color: #5b6558;
+    font-size: .92rem;
+    margin-top: .7rem;
+}
+.preview-actions {
+    gap: .5rem;
+    margin-top: .9rem;
+}

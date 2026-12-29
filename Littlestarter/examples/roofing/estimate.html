@@ -23,17 +23,18 @@
 <section class="wrap section estimate-grid" aria-label="Estimate request preview">
  <!-- The script reads these IDs and writes to a local preview. Sample input never leaves the tab. -->
  <form id="estimate-form" class="panel" autocomplete="off">
-  <p class="eyebrow">PROJECT DETAILS</p><h2>Start a request</h2><p class="demo-note">Demo only. No information is sent or saved. Please leave out your name, address, and other personal details.</p>
+  <p class="eyebrow">STEP 1 / PROJECT DETAILS</p><h2>Start a request</h2><p class="demo-note">Demo only. No information is sent or saved. Please leave out your name, address, and other personal details.</p>
   <fieldset id="estimate-fields" disabled><legend class="sr-only">Roofing project details</legend>
    <label for="project">What are you looking for?</label><select id="project" required><option value="">Choose a service</option><option value="repair">Roof repair</option><option value="replacement">Roof replacement</option><option value="inspection">Roof inspection</option><option value="unsure">Not sure yet</option></select>
    <label for="timeline">When would you like to start?</label><select id="timeline" required><option value="">Choose a timeline</option><option>As soon as practical</option><option>In the next month</option><option>In the next few months</option><option>Just exploring options</option></select>
    <label for="details">What have you noticed? <span>(Optional)</span></label><textarea id="details" maxlength="300" rows="4" placeholder="Example: A few shingles came loose after a windstorm."></textarea>
-   <div class="actions"><button class="button" type="submit">Preview request</button><button class="plain" type="button" id="sample">Use sample details</button></div>
+   <p class="demo-hint">Use sample details to fill a fictional example for the service you choose.</p><div class="actions"><button class="button" type="submit">Preview request</button><button class="plain" type="button" id="sample">Use sample details</button><button class="plain" type="button" data-clear-demo>Clear demo</button></div>
+   <p class="demo-status" id="estimate-status" role="status" aria-atomic="true"></p>
   </fieldset><noscript><p>Turn on JavaScript to preview the request.</p></noscript>
  </form>
  <aside class="panel next">
-  <div id="next-info"><p class="eyebrow">WHAT HAPPENS NEXT</p><h2>From request to estimate</h2><ol><li>Share the type of help and timing.</li><li>A roofer reviews the request and arranges a site visit.</li><li>After evaluating the roof, they explain the scope and cost.</li></ol><p>This preview only demonstrates the first step.</p></div>
-  <div id="estimate-result" hidden><p class="eyebrow">DEMO COMPLETE</p><h2 id="result-title" tabindex="-1">Your request preview</h2><dl><dt>Service</dt><dd id="result-project"></dd><dt>Timeline</dt><dd id="result-timeline"></dd><dt>Project notes</dt><dd id="result-details"></dd></dl><p><strong>Nothing was sent or saved.</strong></p><button class="plain" type="button" id="edit">Edit request</button><p><a class="studio-inquiry-link" href="../../contact.html?interest=design&amp;example=roofing#project-inquiry">Ask Flourish about a site like this</a></p></div>
+  <div id="next-info"><p class="eyebrow">STEP 2 / WHAT HAPPENS NEXT</p><h2>From request to estimate</h2><ol><li>Share the type of help and timing.</li><li>A roofer reviews the request and arranges a site visit.</li><li>After evaluating the roof, they explain the scope and cost.</li></ol><p>Preview your details to see what a roofer could receive. You can edit or clear them before trying again.</p></div>
+  <div id="estimate-result" hidden><p class="eyebrow">STEP 2 / REVIEW YOUR DETAILS</p><h2 id="result-title" tabindex="-1">Your request preview</h2><dl><dt>Service</dt><dd id="result-project"></dd><dt>Timeline</dt><dd id="result-timeline"></dd><dt>Project notes</dt><dd id="result-details"></dd></dl><p><strong>Nothing was sent or saved.</strong></p><div class="actions preview-actions"><button class="plain" type="button" id="edit">Edit request</button><button class="plain" type="button" data-clear-demo>Clear demo</button></div><p><a class="studio-inquiry-link" href="../../contact.html?interest=design&amp;example=roofing#project-inquiry">Ask Flourish about a site like this</a></p></div>
  </aside>
 </section></main>
 <footer><div class="wrap footer-line"><p><strong>Red Rim Roofing</strong><br>Fictional Flourish Web Studio concept. Not a real contractor.</p><a href="../../examples.html">Back to Flourish Web Studio Examples</a></div></footer>

@@ -568,3 +568,23 @@ footer p {
     margin-block-start: .35rem;
     font-weight: 650;
 }
+
+/* The status is beside the form actions, even on a narrow screen where the
+   preview panel is farther down. The hidden attribute removes stale actions. */
+.demo-hint {
+    color: #5b5142;
+    font-size: .92rem;
+    margin-top: .7rem;
+}
+.demo-status:not(:empty) {
+    color: #44291a;
+    font-weight: 650;
+    margin-top: .7rem;
+}
+.preview-actions {
+    gap: .5rem;
+    margin-top: .9rem;
+}
+.preview-actions .plain {
+    margin-top: 0;
+}

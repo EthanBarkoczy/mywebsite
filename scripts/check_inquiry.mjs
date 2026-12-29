@@ -370,3 +370,27 @@ test('appointment walkthrough uses a fixed browser-only handoff and deliberate s
     assert.doesNotMatch(script,/localStorage\.clear\(/);
     assert.match(script,/new URLSearchParams\(location\.search\)\.get\('view'\)==='latest'/);
 });
+
+test('roofing and landscaping result actions are preview-only and invalidated by edits',()=>{
+    for (const [slug,page,script,form,result,status] of [
+        ['roofing','estimate.html','roofing.js','estimate-fields','estimate-result','estimate-status'],
+        ['landscaping','consultation.html','site.js','project-fields','brief-result','brief-status']
+    ]) {
+        const markup=read('examples/'+slug+'/'+page);
+        const js=read('examples/'+slug+'/'+script);
+        assert.ok(markup.includes('id="'+form+'" disabled'));
+        assert.ok(markup.includes('id="'+result+'" hidden'));
+        assert.ok(markup.includes('id="'+status+'"'));
+        assert.match(markup,/role="status" aria-atomic="true"/);
+        assert.equal((markup.match(/type="button"[^>]*data-clear-demo/g)||[]).length,2);
+        assert.match(js,/form\.addEventListener\('input',checkPreview\)/);
+        assert.match(js,/form\.addEventListener\('change',checkPreview\)/);
+        assert.match(js,/window\.addEventListener\('pageshow',checkPreview\)/);
+        assert.match(js,/previewValues !== currentValues\(\)/);
+        assert.match(js,/previewFields\.forEach\(field=>field\.textContent = ''\)/);
+        assert.match(js,/event\.preventDefault\(\)/);
+        assert.doesNotMatch(js,/localStorage|sessionStorage|fetch\(/);
+    }
+    assert.match(read('examples/roofing/roofing.js'),/replacement:'Our roof is aging/);
+    assert.match(read('examples/landscaping/site.js'),/'Front yard':'We would like a welcoming entrance/);
+});

@@ -30,7 +30,7 @@
   <!-- The script reads field values and writes to the project brief. No storage or submit endpoint is connected. -->
   <form id="project-form" autocomplete="off">
    <fieldset id="project-fields" disabled>
-    <legend>Tell us about your space</legend>
+    <legend>1. Tell us about your space</legend>
     <div class="form-row">
      <label>Area to update<select id="space" required><option value="">Choose an area</option><option>Front yard</option><option>Back yard</option><option>Side yard</option><option>Whole property</option></select></label>
      <label>Ideal timeline<select id="window" required><option value="">Choose a timeline</option><option>Within 3 months</option><option>In 3–6 months</option><option>After 6 months</option><option>Just exploring</option></select></label>
@@ -42,19 +42,19 @@
      <label><input type="checkbox" value="Irrigation"> Irrigation</label>
     </fieldset>
     <label>What would make a difference? <span>(optional)</span><textarea id="notes" rows="4" maxlength="400" placeholder="Example: We’d like a shaded spot to eat and fewer areas to mow."></textarea></label>
-    <div class="actions"><button class="button primary" type="submit">Preview project brief</button><button class="button subtle" id="sample" type="button">Use sample details</button></div>
+    <p class="demo-hint">Use sample details to fill a fictional example for the area you choose.</p><div class="actions"><button class="button primary" type="submit">Preview project brief</button><button class="button subtle" id="sample" type="button">Use sample details</button><button class="button subtle" type="button" data-clear-demo>Clear demo</button></div>
+    <p id="brief-status" class="status" role="status" aria-atomic="true"></p>
    </fieldset>
   </form>
   <noscript><p>Enable JavaScript to try the planner.</p></noscript>
  </div>
  <aside class="planner-panel brief">
-  <p class="eyebrow">Your preview</p><h2>Project brief</h2><p id="brief-placeholder">The brief will appear here when you’re ready.</p>
+  <p class="eyebrow">Step 2 / Review your details</p><h2 id="brief-title" tabindex="-1">Project brief</h2><p id="brief-placeholder">The brief will appear here when you preview your details. You can edit or clear them before trying again.</p>
   <div id="brief-result" hidden>
     <dl><div><dt>Area</dt><dd id="brief-space"></dd></div><div><dt>Timeline</dt><dd id="brief-window"></dd></div><div><dt>Priorities</dt><dd id="brief-topics"></dd></div><div><dt>Project notes</dt><dd id="brief-notes"></dd></div></dl>
-    <button class="button subtle" type="button" id="clear-brief">Clear demo</button>
+    <p><strong>Nothing was sent or saved.</strong></p><div class="actions preview-actions"><button class="button subtle" type="button" id="edit-brief">Edit brief</button><button class="button subtle" type="button" id="clear-brief" data-clear-demo>Clear demo</button></div>
     <p><a class="studio-inquiry-link" href="../../contact.html?interest=design&amp;example=landscaping#project-inquiry">Ask Flourish about a site like this</a></p>
   </div>
-  <p id="brief-status" class="status" role="status"></p>
  </aside>
 </section>
 </main>
