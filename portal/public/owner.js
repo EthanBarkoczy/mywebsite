@@ -86,12 +86,17 @@ async function api(path,body) {
 // Client details get their own hash route, so refresh and Back work naturally.
 function currentHash() { return inSet(location.hash.slice(1).split('/')[0],Object.keys(labels)) || 'overview'; }
 function clientDetailId() {
-  const raw = location.hash.match(/^#clients\/([^/]+)(?:\/(?:closeout|kickoff|care\/[^/]+))?$/)?.[1];
+  const raw = location.hash.match(/^#clients\/([^/]+)(?:\/(?:closeout|kickoff|activity|care\/[^/]+))?$/)?.[1];
   try { return raw ? decodeURIComponent(raw) : ''; } catch { return ''; }
 }
 function clientHref(id) { return '#clients/'+encodeURIComponent(id); }
 function closeoutHref(id) { return clientHref(id)+'/closeout'; }
 function kickoffHref(id) { return clientHref(id)+'/kickoff'; }
+function clientActivityHref(id) { return clientHref(id)+'/activity'; }
+function clientActivityBack(item) {
+  const account = item && client(item.clientId);
+  return account ? '<p class="activity-return"><a href="'+html(clientActivityHref(account.id))+'">← Back to '+html(account.name)+' activity</a></p>' : '';
+}
 function careSummaryHref(report) { return clientHref(report.clientId)+'/care/'+encodeURIComponent(report.id); }
 function careSummaryFor(ticket) {
   return state.data.careReports.find(report=>report.id===ticket.careReportId && report.clientId===ticket.clientId && report.publishedAt);
@@ -107,9 +112,12 @@ function focusClientGuideRoute() {
     const heading=report && [...view.querySelectorAll('[data-care-heading]')].find(el=>el.dataset.careHeading===report.id);
     if (heading) { heading.focus(); return true; }
   }
-  const guide=location.hash.match(/^#clients\/[^/]+\/(closeout|kickoff)$/)?.[1];
+  if (location.hash.startsWith('#inbox/') && $('#selected-ticket-heading')?.focus) {
+    $('#selected-ticket-heading').focus(); return true;
+  }
+  const guide=location.hash.match(/^#clients\/[^/]+\/(closeout|kickoff|activity)$/)?.[1];
   if (!guide || !client(clientDetailId())) return false;
-  const heading=$(guide==='closeout' ? '#care-closeout-heading' : '#kickoff-heading');
+  const heading=$(guide==='closeout' ? '#care-closeout-heading' : guide==='activity' ? '#client-activity-heading' : '#kickoff-heading');
   if (!heading) return false;
   heading.focus();
   return true;
@@ -144,7 +152,7 @@ function render() {
   const tab = currentTab();
   const detail = tab === 'clients' && client(clientDetailId());
   const directTicket = tab === 'inbox' && record('tickets',ticketRouteId());
-  if (directTicket && state.ticketId !== directTicket.id) {
+  if (directTicket) {
     state.ticketId = directTicket.id;
     state.inboxFilter = 'all';
   }
@@ -242,7 +250,9 @@ function overview() {
 }
 function inbox() {
   const list = sortedNewest(state.data.tickets.filter(t => state.inboxFilter === 'all' || (state.inboxFilter === 'active' ? isActiveTicket(t) : t.status === state.inboxFilter)));
-  const found = list.find(t => String(t.id) === String(state.ticketId)) || list[0];
+  // An explicit record link must never silently select an unrelated ticket.
+  const found = location.hash.startsWith('#inbox/') ? record('tickets', ticketRouteId()) :
+    list.find(t => String(t.id) === String(state.ticketId)) || list[0];
   state.ticketId = found?.id ?? null;
   const mode = String(state.data.mailMode || '').toLowerCase();
   const live = ['live','resend','configured'].includes(mode);
@@ -291,7 +301,9 @@ function inquiryHandoff(t) {
   return `<div class="linked-work"><h3>Client record</h3>${content}</div>`;
 }
 function ticketDetail(t) {
-  if (!t) return empty('No ticket selected','Select a request to read the conversation.');
+  if (!t) return location.hash.startsWith('#inbox/')
+    ? empty('Request unavailable','Select a request from the queue or return to Clients.')
+    : empty('No ticket selected','Select a request to read the conversation.');
   const emailTicket = t.source === 'email';
   const relatedReport = !emailTicket && careSummaryFor(t);
   const thread = state.data.messages.filter(m=>String(m.ticketId)===String(t.id)).sort((x,y)=>String(x.createdAt||'').localeCompare(String(y.createdAt||'')));
@@ -301,7 +313,7 @@ function ticketDetail(t) {
   const statusOptions = t.manualInquiry ? ['open','inProgress','waiting','closed'] : emailTicket ? ticketStatuses : ticketStatuses.filter(status =>
     !['review','published'].includes(status) || status === t.status);
   const created = t.createdAt ? fmtDate(t.createdAt,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
-  return `<div class="panel-heading"><h2>${html(t.subject)}</h2>${pill(t.status)}</div><p class="meta">${html([t.manualInquiry ? 'Manually logged · Owner only' : label(t.source), t.from || client(t.clientId)?.name,created].filter(Boolean).join(' · '))}</p>
+  return clientActivityBack(t)+`<div class="panel-heading"><h2 id="selected-ticket-heading" tabindex="-1">${html(t.subject)}</h2>${pill(t.status)}</div><p class="meta">${html([t.manualInquiry ? 'Manually logged · Owner only' : label(t.source), t.from || client(t.clientId)?.name,created].filter(Boolean).join(' · '))}</p>
   <div class="request-guide">
     <div><strong>${html(next.label)}</strong>${next.text ? `<p class="meta">${html(next.text)}</p>` : ''}</div>
     ${next.command ? actionButton(next.command,next.action || next.label,t.id,'') : next.href ?
@@ -557,6 +569,44 @@ function checklistNext(c,tasks) {
     <div><span class="eyebrow">Suggested next task</span><h3>${html(next.title)}</h3><p class="meta">${html(detail)}</p></div>
     ${actionButton('focusChecklistTask','Find in checklist',next.id)}</div>`;
 }
+// Link only records explicitly assigned to this client. Keep open work
+// prominent and completed records accessible without mixing clients or writes.
+function clientActivity(c) {
+  const today = localStudioDate();
+  const tickets = sortedNewest(state.data.tickets.filter(t=>t.clientId===c.id && !t.manualInquiry));
+  const appointments = sortedNewest(state.data.appointments.filter(a=>a.clientId===c.id));
+  const documents = sortedNewest(state.data.documents.filter(d=>d.clientId===c.id));
+  const groups = [
+    {title:'Support requests', entries:tickets, active:isActiveTicket, item:t=>{
+      const linked=state.data.tasks.find(task=>task.sourceTicketId===t.id && task.clientId===c.id);
+      return row(t.subject,[label(t.source),requestNextStep(t,linked).label].join(' · '),pill(t.status),ticketHref(t.id));
+    }},
+    {title:'Appointments', entries:appointments, active:a=>a.status==='requested' ||
+      (a.status==='confirmed' && (!a.meetingDate || a.meetingDate>=today)), item:a=>row(a.title,
+      a.status==='confirmed' && a.meetingDate ? fmtDate(a.meetingDate)+' · '+(a.meetingTime ? a.meetingTime+' Mountain Time' : 'Time not set') :
+        a.status==='requested' ? (a.preferred || 'Flexible timing') : label(a.status),
+      pill(a.status),'#appointments/'+encodeURIComponent(a.id))},
+    {title:'Invoices and receipts', entries:documents, active:d=>d.deliveryHold || d.voidRequest ||
+      d.status==='draft' || (d.kind==='invoice' && d.status==='sent'), item:d=>row(
+      (d.kind==='receipt'?'Receipt ':'Invoice ')+(d.number || 'draft'),
+      [money(d.totalCents),d.deliveryHold?'Check email delivery':d.voidRequest?'Cancellation awaiting confirmation':
+        d.status==='draft'?'Private draft':d.kind==='invoice' && d.status==='sent' && d.due ?
+        (d.due<today?'Overdue · ':'Due ')+fmtDate(d.due):label(d.status)].join(' · '),
+      pill(d.status),'#billing/'+encodeURIComponent(d.id))}
+  ];
+  const list = entries=>'<ul class="list">'+entries.join('')+'</ul>';
+  return `<section class="panel client-activity" aria-labelledby="client-activity-heading">
+    <div class="panel-heading"><h2 id="client-activity-heading" tabindex="-1">Client activity</h2><span class="meta">Owner only</span></div>
+    <p class="meta">Open the exact request, appointment or billing record without losing track of this client.</p>
+    ${groups.map(group=>{
+      const active=group.entries.filter(group.active), history=group.entries.filter(item=>!group.active(item));
+      return `<div class="activity-group"><h3>${html(group.title)} <span class="meta">· ${active.length} current</span></h3>
+        ${active.length ? list(active.map(group.item)) : '<p class="meta">Nothing current.</p>'}
+        ${history.length ? `<details class="activity-history"><summary>Past ${html(group.title.toLowerCase())} · ${history.length}</summary>${list(history.map(group.item))}</details>` : ''}
+      </div>`;
+    }).join('')}
+  </section>`;
+}
 function clientDetail(c) {
   const access=accessInfo(c);
   const inquiries=sortedNewest(state.data.tickets.filter(t=>t.manualInquiry && t.clientId===c.id));
@@ -579,7 +629,7 @@ function clientDetail(c) {
     readout+`<section class="panel" aria-labelledby="portal-access-heading"><div class="panel-heading"><h2 id="portal-access-heading" tabindex="-1">Portal access</h2>
       ${access.action ? actionButton('inviteClient',access.action,c.id) : ''}</div><strong>${html(access.label)}</strong><p>${html(access.detail)}</p></section>`+
     (inquiries.length ? section('Private inquiries',`<ul class="list">${inquiries.map(t=>row(t.subject,'Owner only','',ticketHref(t.id))).join('')}</ul>`) : '')+
-    agreementSection(c,tasks)+careCloseoutSection(c)+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading" tabindex="-1">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
+    clientActivity(c)+agreementSection(c,tasks)+careCloseoutSection(c)+`<section class="panel client-checklist" aria-labelledby="checklist-heading"><div class="panel-heading"><h2 id="checklist-heading" tabindex="-1">Website checklist</h2>${actionButton('applyTemplate','Add starter checklist',c.id)}</div>
     ${checklistNext(c,tasks)}<div class="filter-bar"><label>Show tasks<select id="checklist-filter">${[['all','All tasks'],['remaining','Still to do'],['done','Completed']].map(([key,name])=>option(key,name,state.checklistFilter)).join('')}</select></label></div>${rows}</section>`+
     section('Published care summaries',reports.length ? `<ul class="list">${reports.map(report=>
       `<li class="row"><div class="row-main"><h3 tabindex="-1" data-care-heading="${html(report.id)}">${html(fmtDate(report.month+'-01',{month:'long',year:'numeric'}))}</h3>
@@ -677,14 +727,14 @@ function billing() {
   ]);
   const filters = selected ? '<p class="filter-bar"><a href="#billing">See all billing documents</a></p>' : `<div class="filter-bar"><label>Document type<select id="document-filter">${option('','All documents',state.documentsFilter)}${options(['invoice','receipt'],state.documentsFilter)}</select></label></div>`;
   return head('Billing',state.data.stripeInvoicing ? 'Use Check payment on each open Stripe invoice to confirm payment and prepare a receipt.' : 'Manage invoices, record payments and refunds, and send receipts.',actionButton('newInvoice','Draft invoice','','')+(state.data.stripeVerificationAvailable ? actionButton('checkStripe','Check live Stripe','','') : ''))+
-    deliveryGuide(selected && documents[0])+
+    clientActivityBack(selected && documents[0])+deliveryGuide(selected && documents[0])+
     `<section class="panel" aria-label="Billing documents">${filters}${entries.length?table(['Document','Client','Date','Total','Status','Actions'],entries):empty('No documents here','Draft an invoice to get started. A receipt is created after you record payment.')}</section>`;
 }
 function appointments() {
   const selected = selectedRecordId('appointments');
   const list = state.data.appointments.filter(item=>!selected || item.id===selected).sort((x,y)=> Number(y.status==='requested')-Number(x.status==='requested') || String(x.preferred||'').localeCompare(String(y.preferred||'')));
   return head('Appointments','Review preferred times and confirm meeting requests.')+
-    (selected ? '<p class="filter-bar"><a href="#appointments">See all appointments</a></p>' : '')+
+    clientActivityBack(selected && list[0])+(selected ? '<p class="filter-bar"><a href="#appointments">See all appointments</a></p>' : '')+
     (list.length ? `<div class="section-stack">${list.map(a=>`<article class="panel"><div class="panel-heading"><h2>${html(a.title)}</h2>${pill(a.status)}</div>
     <p class="meta">${html(cname(a.clientId))} · Requested: ${html(a.preferred || 'Flexible timing')}</p>
     ${a.notes ? paragraph(a.notes) : ''}
@@ -943,7 +993,7 @@ async function runCommand(command,id,button) {
       break;
     case 'selectTicket': {
       state.ticketId = id;
-      if (ticketRouteId() && ticketRouteId() !== id) history.replaceState(null,'','#inbox');
+      if (location.hash.startsWith('#inbox/') && ticketRouteId() !== id) history.replaceState(null,'','#inbox');
       const ticket = record('tickets',id);
       $('#ticket-detail').innerHTML = ticketDetail(ticket);
       for (const b of view.querySelectorAll('[data-command="selectTicket"]')) b.setAttribute('aria-pressed',String(b.dataset.id===id));
@@ -1401,7 +1451,7 @@ document.addEventListener('change',async event => {
   }
   if (['inbox-filter','document-filter','checklist-filter','work-client-filter'].includes(field.id)) {
     if (field.id==='inbox-filter') {
-      if (ticketRouteId()) history.replaceState(null,'','#inbox');
+      if (location.hash.startsWith('#inbox/')) history.replaceState(null,'','#inbox');
       state.inboxFilter = field.value;
     }
     else if (field.id==='checklist-filter') state.checklistFilter = field.value;

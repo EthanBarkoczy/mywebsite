@@ -261,3 +261,12 @@ dialog::backdrop { background: #10251ccc; }
 .care-draft-source label { display: grid; gap: .35rem; }
 .care-draft-source .button { min-height: 44px; }
 .care-draft-source [role="status"]:empty, [data-care-report-month]:empty { display: none; }
+
+/* A client-specific index: current records first, history behind native
+   disclosures. Reuse the existing row layout for readable touch targets. */
+.client-activity .activity-group { padding-top: .8rem; margin-top: .8rem; border-top: 1px solid var(--border); }
+.client-activity .activity-group h3 { margin: 0 0 .35rem; }
+.client-activity .activity-group h3 .meta { display: inline; font-weight: 400; }
+.client-activity .row-main a { display: inline-flex; align-items: center; min-height: 44px; }
+.activity-history summary { cursor: pointer; padding: .65rem 0; min-height: 44px; }
+.activity-return a { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
