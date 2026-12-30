@@ -100,9 +100,18 @@
         form.elements.exampleAspect.disabled = !example;
         interactionOption.textContent = example?.interaction || 'Customer request flow';
     };
+    // A planning preference is not a service selection or a contract.
+    // Only these fixed values may enter from the URL or into the draft.
+    const updatePreferences = {
+        self: 'I would like to make my own updates',
+        studio: 'I would like help with updates',
+        unsure: 'I would like to discuss the update options',
+    };
     const query = new URLSearchParams(location.search);
     const interest = query.get('interest');
     const exampleSlug = query.get('example');
+    const updateChoice = query.get('updates');
+    if (Object.hasOwn(updatePreferences, updateChoice)) form.elements.updates.value = updateChoice;
     if (Object.hasOwn(services, interest)) form.elements.service.value = interest;
     updatePrompt();
     updateSiteField();
@@ -134,6 +143,8 @@
             Object.hasOwn(aspects, aspect) ? aspects[aspect] : '';
         const name = clean(form.elements.business.value, 100);
         const timing = clean(form.elements.timing.value, 100);
+        const updateChoice = form.elements.updates.value;
+        const updates = Object.hasOwn(updatePreferences, updateChoice) ? updatePreferences[updateChoice] : '';
         const body = [
             'Hi Flourish Web Studio,', '', 'I’m reaching out about: ' + subject,
             ...(example ? ['Flourish example I liked: ' + example.name] : []),
@@ -141,6 +152,7 @@
             ...(name ? ['Business: ' + name] : []),
             ...(siteStatus ? ['Website status: ' + siteStatus] : []),
             ...(site ? ['Current website: ' + site] : []),
+            ...(updates ? ['Future updates (preference): ' + updates] : []),
             ...(timing ? ['Target timing: ' + timing] : []), '', details,
         ].join('\r\n');
         // Populate a plain-text display and encode each mailto component.

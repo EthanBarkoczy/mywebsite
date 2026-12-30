@@ -10,7 +10,7 @@ function setup(search, clipboard) {
     const f=()=>({value:'',hidden:true,handlers:{},focus(){this.focused=true;},select(){this.selected=true;},
         addEventListener(key,fn){this.handlers[key]=fn;}});
     const details={value:'',setCustomValidity(s){this.validation=s;},reportValidity(){this.reported=true;}};
-    const form={...f(),elements:{service:{value:'unsure'},business:{value:''},site:{value:''},siteStatus:{value:''},exampleChoice:{value:''},exampleAspect:{value:''},timing:{value:''},details}};
+    const form={...f(),elements:{service:{value:'unsure'},business:{value:''},site:{value:''},siteStatus:{value:''},exampleChoice:{value:''},exampleAspect:{value:''},updates:{value:''},timing:{value:''},details}};
     const draft=f(), heading=f(), text=f(), open=f(), copy=f(), status=f(), example=f(), recipient=f(), label=f(), hint=f(), subject=f(), copyAddress=f(), copySubject=f(), addressStatus=f(), subjectStatus=f(), siteGroup=f(), siteHint=f(), aspectGroup=f(), interactionOption=f();
     const selectors={
         '#inquiry-form':form,'#contact-section a[href^="mailto:"]':{getAttribute:()=> 'mailto:'+email,textContent:email},
@@ -393,4 +393,59 @@ test('roofing and landscaping result actions are preview-only and invalidated by
     }
     assert.match(read('examples/roofing/roofing.js'),/replacement:'Our roof is aging/);
     assert.match(read('examples/landscaping/site.js'),/'Front yard':'We would like a welcoming entrance/);
+});
+
+test('handoff choices preselect only the independent future-update preference',()=>{
+    const html=read('services.html');
+    const section=html.match(/<section id="website-handoff"[\s\S]*?<\/section>/)?.[0];
+    assert.ok(section);
+    assert.match(section,/Domain:[\s\S]*Hosting and tools:[\s\S]*Site files and editing:[\s\S]*Account access:/);
+    assert.match(section,/no fixed editing tool, subscription or handoff package/);
+    assert.ok(read('index.html').includes('services.html#website-handoff'));
+    for (const [key,preference] of [
+        ['self','I would like to make my own updates'],
+        ['studio','I would like help with updates'],
+        ['unsure','I would like to discuss the update options'],
+    ]) {
+        assert.ok(section.includes('contact.html?updates='+key+'#project-inquiry'));
+        const x=setup('?updates='+key);
+        assert.equal(x.form.elements.updates.value,key);
+        assert.equal(x.form.elements.service.value,'unsure');
+        x.details.value='Example: make our business hours easy to find.';
+        x.submit();
+        assert.equal(x.subject.value,'Website inquiry');
+        assert.match(x.text.value,new RegExp('Future updates \\(preference\\): '+preference));
+        assert.doesNotMatch(x.text.value,/Domain:|Hosting and tools:|subscription/);
+        assert.equal(new URL(x.open.href).searchParams.get('body'),x.text.value);
+    }
+});
+
+test('future update preference can change or be removed without replacing other inquiry choices',()=>{
+    const x=setup('?interest=build&example=roofing&updates=self');
+    x.details.value='Example details about our business.';
+    x.form.elements.siteStatus.value='new';
+    x.submit();
+    assert.match(x.text.value,/Future updates \(preference\): I would like to make my own updates/);
+    x.form.elements.updates.value='studio';
+    x.form.handlers.input();
+    assert.equal(x.draft.hidden,true);
+    assert.equal(x.details.value,'Example details about our business.');
+    x.submit();
+    assert.match(x.text.value,/Future updates \(preference\): I would like help with updates/);
+    assert.match(x.text.value,/Flourish example I liked: Red Rim Roofing/);
+    assert.match(x.text.value,/Website status: No website yet/);
+    x.form.elements.updates.value='';
+    x.form.handlers.input();
+    x.submit();
+    assert.doesNotMatch(x.text.value,/Future updates/);
+    assert.equal(x.subject.value,'Build a website');
+    for (const query of ['','?updates=__proto__','?updates=unknown&recipient=other@example.test']) {
+        const other=setup(query);
+        assert.equal(other.form.elements.updates.value,'');
+        other.form.elements.updates.value='constructor';
+        other.details.value='Sample project.';
+        other.submit();
+        assert.doesNotMatch(other.text.value,/Future updates/);
+        assert.equal(new URL(other.open.href).pathname,email);
+    }
 });

@@ -157,6 +157,16 @@
                         <label for="inquiry-details" id="inquiry-details-label">What would you like help with? (required)</label>
                         <p class="inquiry-hint" id="inquiry-details-hint">A sentence or two is enough. Tell me what’s hard for customers right now.</p>
                         <textarea id="inquiry-details" name="details" rows="4" required maxlength="600" aria-describedby="inquiry-details-hint"></textarea>
+                        <!-- This is a non-binding preference, independent of the project service.
+                             A service-page link can preselect a known option; visitors can remove it. -->
+                        <label for="inquiry-updates">Who would you like to handle future updates? (optional)</label>
+                        <select id="inquiry-updates" name="updates" aria-describedby="inquiry-updates-hint">
+                            <option value="">No preference given</option>
+                            <option value="self">I'd like to edit the site myself</option>
+                            <option value="studio">I'd like help with updates</option>
+                            <option value="unsure">I'd like to discuss the options</option>
+                        </select>
+                        <p class="inquiry-hint" id="inquiry-updates-hint">This is an idea for planning, not a service agreement or subscription.</p>
                         <label for="inquiry-timing">Target date or timing (optional)</label>
                         <input id="inquiry-timing" name="timing" maxlength="100" placeholder="e.g., Before our spring opening">
                     </div>

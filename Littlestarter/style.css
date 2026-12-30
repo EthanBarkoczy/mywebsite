@@ -730,3 +730,58 @@ html { scroll-padding-block: 1rem; }
     .roadmap-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .roadmap-start { grid-template-columns: minmax(0, 1fr) minmax(0, .75fr); align-items: center; }
 }
+
+/* WEBSITE HANDOFF / SERVICES
+ * Like the project roadmap, this is plain HTML with responsive Grid.
+ * The two choices stay in the same order at every size. The inquiry links
+ * carry a planning preference only, not a purchase or selected package. */
+.website-handoff {
+    max-width: var(--page-width);
+    margin-inline: auto;
+    padding-top: 24px;
+    scroll-margin-top: 2rem;
+}
+.website-handoff :is(h2, h3, p) { margin-inline: 0; }
+.handoff-intro > p { max-width: 70ch; }
+.handoff-options {
+    display: grid;
+    gap: 16px;
+    margin-block: 24px;
+}
+.handoff-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    background: #faf7f0;
+    border: 1px solid #c6b69e;
+    border-radius: 12px;
+    padding: clamp(18px, 2.4vw, 30px);
+}
+.handoff-card h3 {
+    font: 400 clamp(1.45rem, 2vw, 2rem) / 1.2 Georgia, serif;
+    margin-bottom: 12px;
+}
+.handoff-card .handoff-example { border-top: 1px solid #d6cbbd; padding-top: 12px; }
+.handoff-card .button-link {
+    margin-top: auto;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid currentColor;
+}
+.handoff-checklist {
+    padding: clamp(18px, 2.8vw, 30px);
+    background: var(--soft-paper);
+    border-radius: 12px;
+}
+.handoff-checklist ul { margin-block: 16px; padding-inline-start: 1.4rem; max-width: 75ch; }
+.handoff-checklist li + li { margin-top: 8px; }
+.handoff-checklist .care-text-link, .handoff-card .care-text-link {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+}
+@media (min-width: 850px) {
+    .handoff-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
