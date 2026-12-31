@@ -270,3 +270,11 @@ dialog::backdrop { background: #10251ccc; }
 .client-activity .row-main a { display: inline-flex; align-items: center; min-height: 44px; }
 .activity-history summary { cursor: pointer; padding: .65rem 0; min-height: 44px; }
 .activity-return a { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
+
+/* Preview copied starter tasks without changing the private checklist.
+   Use native lists and a short status announcement rather than color alone. */
+.template-preview { min-width: 0; padding: .7rem; border: 1px solid var(--border); border-radius: 9px; background: var(--soft); }
+.template-preview[hidden] { display: none; }
+.template-preview [data-template-count] { font-weight: 650; margin: 0 0 .4rem; }
+.template-preview .row { gap: .4rem; align-items: flex-start; }
+.template-preview .row-main strong { overflow-wrap: anywhere; }

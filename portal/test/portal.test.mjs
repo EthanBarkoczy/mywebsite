@@ -74,6 +74,32 @@ for (const backend of ["SQLite","Postgres"]) test(backend + " end-to-end workflo
     assert.equal(customized.title,"Custom check");
     assert.equal((await action(p,o,"deleteTask",{id:checklist[1].id})).status,200);
     assert.equal((await data(p,o)).body.tasks.filter(task=>task.clientId===c2Id).length,13);
+    // The preview is server-defined and private. Its keys are checked again
+    // inside the write transaction, so stale screens do not add unseen tasks.
+    const optionsBefore=(await data(p,o)).body.checklistOptions;
+    assert.equal((await data(p,client.cookie)).body.checklistOptions,undefined);
+    const handoff=optionsBefore.find(option=>option.key==="handoff");
+    const keys=handoff.items.map(item=>item.templateKey);
+    assert.equal(keys.length,6);
+    assert.ok(keys.every(key=>key.startsWith("handoff:")));
+    const stale=await action(p,o,"applyChecklist",{clientId:c2Id,template:"handoff",expectedTemplateKeys:keys.slice(1)});
+    assert.equal(stale.status,409);
+    assert.equal((await data(p,o)).body.tasks.filter(task=>task.clientId===c2Id).length,13);
+    assert.equal((await action(p,client.cookie,"applyChecklist",{clientId:c2Id,template:"handoff",expectedTemplateKeys:keys})).status,403);
+    assert.equal((await action(p,o,"applyChecklist",{clientId:c2Id,template:"handoff",expectedTemplateKeys:keys})).body.added,6);
+    assert.equal((await action(p,o,"applyChecklist",{clientId:c2Id,template:"handoff",expectedTemplateKeys:keys})).status,409);
+    assert.equal((await action(p,o,"applyChecklist",{clientId:c2Id,template:"handoff",expectedTemplateKeys:[]})).body.added,0);
+    assert.equal((await data(p,o)).body.tasks.filter(task=>task.clientId===c2Id && task.checklist==="handoff").length,6);
+    assert.equal((await data(p,o)).body.tasks.filter(task=>task.clientId===c.id && task.checklist==="handoff").length,0);
+    const care=optionsBefore.find(option=>option.key==="care");
+    assert.match(care.month,/^\d{4}-\d{2}$/);
+    assert.ok(care.items.every(item=>item.templateKey.startsWith("care:"+care.month+":")));
+    // New-client transaction rolls back a stale reviewed checklist rather than
+    // saving the client or an invite alone.
+    const staleNew=await action(p,o,"saveClient",{name:"Stale sample",email:"stale@example.test",status:"active",template:"handoff",expectedTemplateKeys:[]});
+    assert.equal(staleNew.status,409);
+    assert.equal((await data(p,o)).body.clients.some(client=>client.email==="stale@example.test"),false);
+
     assert.equal((await action(p,o,"saveClient",{name:"Paused invite",email:"paused@example.test",status:"paused",template:"care",createInvite:true})).status,409);
     assert.equal((await data(p,o)).body.clients.some(client=>client.email==="paused@example.test"),false);
     const inviteCode=new URLSearchParams(new URL(c2.url).hash.slice(1)).get("token");

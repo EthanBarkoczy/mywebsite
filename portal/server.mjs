@@ -8,7 +8,7 @@ import { openPortalStorage } from "./portal-storage.mjs";
 import { buildMailer, GmailSetupError } from "./mail.mjs";
 import { documentHtml } from "./documents.mjs";
 import { buildStripe } from "./stripe-invoicing.mjs";
-import { checklistTemplates } from "./checklists.mjs";
+import { checklistOptions } from "./checklists.mjs";
 import { googleOwnerAuth } from "./google-auth.mjs";
 
 const derive = promisify(scrypt);
@@ -259,7 +259,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
           expires>time ? "pending" : expires ? "expired" : "notSetup";
         return {...c,portalAccess:{signIn,expiresAt:expires>time && signIn!=="paused" ? new Date(expires).toISOString() : null}};
       });
-      return Object.fromEntries([...(await Promise.all(["tickets","messages","tasks","appointments","documents","careReports","extraWork","agreements","careCloseouts"].map(async k=>[k,await list(k)]))),["clients",withAccess],["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)],["stripeDashboardAccount",stripe ? env.STRIPE_INVOICE_ACCOUNT : null]]);
+      return Object.fromEntries([...(await Promise.all(["tickets","messages","tasks","appointments","documents","careReports","extraWork","agreements","careCloseouts"].map(async k=>[k,await list(k)]))),["clients",withAccess],["checklistOptions",checklistOptions(studioDate())],["mailMode",mailer.mode],["gmailConnectAvailable",Boolean(mailer.gmailAuthorization)],["stripeInvoicing",Boolean(stripe)],["stripeVerificationAvailable",Boolean(stripeConfig)],["stripeDashboardAccount",stripe ? env.STRIPE_INVOICE_ACCOUNT : null]]);
     }
     const docs = (await list("documents",user.clientId)).filter(d => ["sent","paid"].includes(d.status) || (d.kind === "receipt" && d.status === "ready")).map(({ mailId,clientSnapshot,deliveryHold,deliveryAttemptAt,stripeStartedAt,stripeCustomerId,stripeInvoiceId,voidRequest,voidedAt,voidedBy,replacementId,replacesInvoiceNumber,replacesInvoiceId,extraWorkId,agreementId,...doc })=>({...doc,paymentPaused:Boolean(voidRequest)}));
     const tickets = (await list("tickets",user.clientId));
@@ -280,23 +280,19 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
     (await db.run("INSERT INTO invites VALUES (?,?,?) ON CONFLICT(clientId) DO UPDATE SET token=excluded.token,expires=excluded.expires",hash(code),c.id,Date.now()+3*DAY));
     return clientOrigin + "/activate#token=" + code;
   }
-  async function addChecklist(clientId, template) {
+  async function addChecklist(clientId, template, expectedKeys) {
     if (template === undefined || template === "") return 0;
-    if (!["launch","care","both"].includes(template)) fail(400,"Choose a valid starter checklist.");
-    const today = studioDate();
-    const groups = template === "both" ? ["launch","care"] : [template];
+    const selected = checklistOptions(studioDate()).find(choice=>choice.key===template);
+    if (!selected) fail(400,"Choose a valid starter checklist.");
     const present = new Set((await list("tasks",clientId)).map(task=>task.templateKey));
-    let added = 0;
-    for (const group of groups) {
-      for (const [key,title] of checklistTemplates[group]) {
-        const templateKey = group === "care" ? group + ":" + today.slice(0,7) + ":" + key : group + ":" + key;
-        if (!present.has(templateKey)) {
-          (await put("tasks",{clientId,title,due:"",status:"todo",templateKey,checklist:group}));
-          added++;
-        }
-      }
-    }
-    return added;
+    const missing = selected.items.filter(item=>!present.has(item.templateKey));
+    // Reject a stale reviewed preview (including month rollover or a removed
+    // task). Older callers without a preview still use idempotent additions.
+    if (expectedKeys !== undefined && (!Array.isArray(expectedKeys) ||
+        JSON.stringify([...expectedKeys].sort())!==JSON.stringify(missing.map(item=>item.templateKey).sort())))
+      fail(409,"The checklist preview changed. Review the refreshed tasks before adding them.");
+    for (const item of missing) await put("tasks",{clientId,...item,due:"",status:"todo"});
+    return missing.length;
   }
   async function publishReceipt(d) {
     if (d.kind !== "receipt" || d.status !== "draft") fail(409,"Only a receipt draft can be published.");
@@ -364,7 +360,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
             if (login && old.email !== address) (await db.run("DELETE FROM users WHERE id=?",login.id));
           }
           if (source) await put("tickets",{...source,clientId:saved.id});
-          const added = (await addChecklist(saved.id,body.template));
+          const added = (await addChecklist(saved.id,body.template,body.expectedTemplateKeys));
           const url = body.createInvite === true ? (await makeInvite(saved)) : undefined;
           return { client:saved, added, ...(source ? {inquiryLinked:true} : {}), ...(url ? {url} : {}) };
         }));
@@ -376,7 +372,7 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       case "applyChecklist": {
         owner(user);
         const c = (await requireRecord("clients",body.clientId));
-        return (await transaction(async ()=>({added:(await addChecklist(c.id,body.template))})));
+        return (await transaction(async ()=>({added:(await addChecklist(c.id,body.template,body.expectedTemplateKeys))})));
       }
       case "taskFromTicket": {
         owner(user);

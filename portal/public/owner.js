@@ -139,6 +139,7 @@ async function load() {
   // The records are lists, but provider availability switches are booleans.
   for (const key of ['clients','tickets','messages','tasks','appointments','documents','careReports','extraWork','agreements','careCloseouts'])
     state.data[key] = getArray(response[key]);
+  state.data.checklistOptions = getArray(response.checklistOptions);
   state.data.mailMode = typeof response.mailMode === 'string' ? response.mailMode : '';
   state.data.stripeDashboardAccount = /^acct_[a-z0-9]+$/i.test(response.stripeDashboardAccount || '') ? response.stripeDashboardAccount : '';
   for (const key of ['gmailConnectAvailable','stripeInvoicing','stripeVerificationAvailable'])
@@ -379,10 +380,41 @@ function clientTable(list) {
     html(c.website || 'Not set'),html(c.plan || 'Not set'),pill(c.status),html(accessInfo(c).label),
     `<div class="tools"><a class="button secondary small" href="${clientHref(c.id)}">Open checklist</a></div>`]));
 }
-const templates = [['','No starter checklist'],['launch','Website launch'],['care','Ongoing website care'],['both','Launch + ongoing care']];
+// The server sends the exact month-specific definitions used to add tasks.
 function templateOptions(allowNone = true) {
-  return templates.filter(([key])=>allowNone || key).map(([key,name])=>option(key,name,'')).join('');
+  return option('',allowNone?'No starter checklist':'Choose a checklist','') +
+    getArray(state.data.checklistOptions).map(choice=>option(choice.key,choice.label,'')).join('');
 }
+function templatePreview(choiceKey,clientId) {
+  const choice=getArray(state.data.checklistOptions).find(item=>item.key===choiceKey);
+  const present=new Map(state.data.tasks.filter(task=>task.clientId===clientId && task.templateKey)
+    .map(task=>[task.templateKey,task]));
+  const items=choice ? choice.items.map(item=>({item,existing:present.get(item.templateKey)})) : [];
+  const missing=items.filter(row=>!row.existing).map(row=>row.item.templateKey);
+  return {choice,items,missing};
+}
+function templatePreviewMarkup() {
+  return '<div class="template-preview" id="template-preview" hidden><p data-template-count role="status" aria-atomic="true"></p><ul class="list" data-template-items></ul></div>';
+}
+function refreshTemplatePreview(form) {
+  if (!form?.elements.template) return;
+  const panel=$('#template-preview',form);
+  if (!panel) return;
+  const preview=templatePreview(form.elements.template.value,form.dataset.id);
+  panel.hidden=!preview.choice;
+  $('[data-template-count]',panel).textContent=preview.choice ?
+    preview.missing.length+' new task'+(preview.missing.length===1?'':'s')+' · '+(preview.items.length-preview.missing.length)+' already on this checklist'+
+    (preview.choice.month?' · '+fmtDate(preview.choice.month+'-01',{month:'long',year:'numeric'}):'') : '';
+  $('[data-template-items]',panel).innerHTML=preview.items.map(({item,existing})=>
+    row(existing?.title || item.title,existing ? 'Already added · '+label(existing.status) : 'New private task',existing ? pill(existing.status) : '')).join('');
+  // Keep the reviewed keys tied to this specific form, not another client.
+  form.dataset.templateKeys=JSON.stringify(preview.missing);
+  if (form.dataset.formAction==='applyChecklist') {
+    const submit=$('button[type="submit"]',form);
+    if(submit) submit.disabled=!preview.choice || !preview.missing.length;
+  }
+}
+
 // The signed file stays outside the portal. Reuse the linked invoice lookup
 // for the detailed history and the next-step guidance above it.
 function currentDeposit(c,a) {
@@ -776,7 +808,8 @@ function clientForm(c, source) {
     ${field('website','Website URL',c?.website,'maxlength="300" placeholder="https://…"','url')}
     ${field('plan','Care plan or notes',c?.plan,'maxlength="120" placeholder="e.g., Ongoing care"')}
     <label>Status<select name="status">${options(['active','paused'],c?.status||'active')}</select></label></div>
-    ${c ? '<p class="meta">Pausing access signs the client out and disables their open link. Changing the email requires a new sign-in link.</p>' : `<div class="onboarding-options"><label>Starter checklist<select name="template">${templateOptions()}</select></label>${fromInquiry ? '' : '<label class="check"><input type="checkbox" name="createInvite"> Create a private portal sign-in link</label><p class="meta">No email is sent. Copy the link to share it yourself.</p>'}</div>`}`,c?'Save client':'Create client',c?.id));
+    ${c ? '<p class="meta">Pausing access signs the client out and disables their open link. Changing the email requires a new sign-in link.</p>' : `<div class="onboarding-options"><label>Starter checklist<select name="template" aria-controls="template-preview">${templateOptions()}</select></label>${templatePreviewMarkup()}${fromInquiry ? '' : '<label class="check"><input type="checkbox" name="createInvite"> Create a private portal sign-in link</label><p class="meta">No email is sent. Copy the link to share it yourself.</p>'}</div>`}`,c?'Save client':'Create client',c?.id));
+  if (!c) refreshTemplatePreview($('[data-form-action="saveClient"]',dialogBody));
 }
 function taskForm(t, presetClient='') {
   if (!state.data.clients.length) return setNotice('Add a client before creating a website task.',true);
@@ -1071,8 +1104,9 @@ async function runCommand(command,id,button) {
     case 'applyTemplate': {
       const c = client(id);
       if (!c) break;
-      showDialog('Add starter checklist',formMarkup('applyChecklist',`<p class="meta">Add standard tasks to ${html(c.name)}. Tasks already added from this checklist won’t be duplicated.</p>
-        <label>Checklist<select name="template" required autofocus>${templateOptions(false)}</select></label>`,'Add tasks',id));
+      showDialog('Add starter checklist',formMarkup('applyChecklist',`<p class="meta">Preview the private tasks for ${html(c.name)} before adding them. Existing tasks keep their edits and progress. Nothing changes in the client portal, and no email is sent.</p>
+        <label>Checklist<select name="template" required autofocus aria-controls="template-preview">${templateOptions(false)}</select></label>${templatePreviewMarkup()}`,'Add tasks',id));
+      refreshTemplatePreview($('[data-form-action="applyChecklist"]',dialogBody));
       break;
     }
     case 'deleteTask': {
@@ -1350,6 +1384,10 @@ document.addEventListener('submit',async event => {
     if (action === 'recordRefund') fields = {id:fields.id,amountCents:dollarsToCents(fields.amount),refundedOn:fields.refundedOn,reference:fields.reference};
     if (action === 'invite') fields = {clientId:form.dataset.id};
     if (action === 'applyChecklist') fields = {clientId:form.dataset.id,template:fields.template};
+    if (['applyChecklist','saveClient'].includes(action) && fields.template) {
+      fields.expectedTemplateKeys=JSON.parse(form.dataset.templateKeys || '[]');
+      if (action==='applyChecklist' && !fields.expectedTemplateKeys.length) throw new Error('Choose a checklist with new tasks to add.');
+    }
     const creatingClient = action === 'saveClient' && !fields.id;
     if (creatingClient) {
       fields.createInvite = fields.createInvite === 'on';
@@ -1369,6 +1407,7 @@ document.addEventListener('submit',async event => {
       state.checklistFilter = 'all';
       location.hash = clientHref(result.client.id);
     }
+    if (action === 'applyChecklist') state.checklistFilter = 'all';
     if (action === 'logInquiry' && result.ticket?.id) {
       state.inboxFilter = 'all';
       state.ticketId = result.ticket.id;
@@ -1388,6 +1427,7 @@ document.addEventListener('submit',async event => {
     if (action === 'draftAgreementDeposit' && result.document?.id) location.hash = '#billing/'+encodeURIComponent(result.document.id);
     else if (action === 'replaceInvoice' && result.replacement?.status === 'draft') invoiceForm(result.replacement);
     else if (creatingClient && result.url) invitePanel(result.url);
+    else if (action==='applyChecklist') $('#checklist-heading')?.focus();
     else $('#workspace').focus({preventScroll:true});
   } catch (error) {
     // A Gmail timeout can persist a hold even though the request returned an
@@ -1405,9 +1445,12 @@ document.addEventListener('submit',async event => {
         }
       } catch { /* preserve the original send error */ }
     }
+    if (form.isConnected && error.message.includes('The checklist preview changed')) {
+      try { await load(); refreshTemplatePreview(form); } catch { /* keep the reviewed choices */ }
+    }
     if (form.isConnected) alertForm(form,error.message);
     else setNotice(error.message,true);
-  } finally { if (submit) submit.disabled = false; }
+  } finally { if (submit) submit.disabled = form.dataset.formAction==='applyChecklist' && !JSON.parse(form.dataset.templateKeys || '[]').length; }
 });
 document.addEventListener('input',event => {
   const e = event.target;
@@ -1423,6 +1466,11 @@ document.addEventListener('input',event => {
 });
 document.addEventListener('change',async event => {
   const field = event.target;
+  if (field.name==='template' && field.form?.elements.template) {
+    refreshTemplatePreview(field.form);
+    const error=$('[data-form-error]',field.form); if(error) error.hidden=true;
+    return;
+  }
   if (field.name==='month' && field.closest('[data-form-action="publishCareReport"]')) {
     refreshCareTaskOptions(field.form);
     $('[data-care-task-status]',field.form).textContent='';
