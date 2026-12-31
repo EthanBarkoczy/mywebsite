@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- Hedge Company concept. Standalone styles: hedge.css; matching menu script: menu.js.
+<!-- Hedge Company concept. Standalone styles: hedge.css; shared menu script: ../../navigation.js.
      The public-facing pages are an unofficial concept. Keep the source attribution and appointment-only wording. -->
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
@@ -17,7 +17,7 @@
 <header class="mast">
 <div class="wrap navwrap">
 <a class="wordmark" href="index.html" aria-label="Hedge Company home"><span class="seal" aria-hidden="true">H</span><span><strong>Hedge Company</strong><small>International Coin</small></span></a>
-<button class="menu" type="button" hidden aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
+<button class="menu" data-menu-breakpoint="810" type="button" hidden aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
 <nav id="navigation" aria-label="Main"><a href="index.html" aria-current="page">Home</a><a href="bullion.html">Bullion</a><a href="about.html">About Us</a><a href="faq.html">FAQs</a><a href="visit.html" class="navvisit">Plan a visit</a></nav>
 </div>
 </header>
@@ -45,6 +45,6 @@
 </div></div></section>
 </main>
 <footer class="sitefooter"><div class="wrap"><strong>Hedge Company · Redesign concept</strong><p>Independent concept by <a href="../../examples.html">Flourish Web Studio</a>. Not affiliated with or endorsed by Hedge Company. <a href="https://internationalcoin.com/">Visit the official website</a>.</p></div></footer>
-<script src="menu.js" defer></script>
+<script src="../../navigation.js" defer></script>
 </body>
 </html>

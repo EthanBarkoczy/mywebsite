@@ -1,6 +1,6 @@
 /*
  * RED RIM ROOFING / STANDALONE CONCEPT
- * Theme, navigation, service layout, and estimate form. The 740px nav query is paired with roofing.js.
+ * Theme, navigation, service layout, and estimate form. The 740px nav query is paired with data-menu-breakpoint in roofing HTML.
  * This stylesheet does not change the main Flourish Web Studio site.
  */
 /* Theme tokens: edit colors or layout limits here before editing individual rules. */

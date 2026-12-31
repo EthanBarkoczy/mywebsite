@@ -1,36 +1,6 @@
-/* Standalone concept menu. Keep this breakpoint paired with roofing.css.
- * HTML provides all links by default; JS enhances the small-screen menu.
- * Use aria-expanded for button state and hidden to keep collapsed links
- * out of keyboard navigation as well as out of sight. */
+/* Local-only demo form. Shared navigation lives in ../../navigation.js. */
 'use strict';
 
-const menu = document.getElementById('menu');
-const nav = document.getElementById('site-navigation');
-const compact = window.matchMedia('(max-width: 740px)');
-function showMenu(open) {
-  menu.hidden = !compact.matches;
-  menu.setAttribute('aria-expanded', String(compact.matches && open));
-  nav.hidden = compact.matches && !open;
-}
-menu.addEventListener('click', () => showMenu(menu.getAttribute('aria-expanded') !== 'true'));
-// Escape closes the menu and returns focus to the button that opened it.
-document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || menu.getAttribute('aria-expanded') !== 'true') return;
-  showMenu(false);
-  menu.focus();
-});
-// A breakpoint change can hide the focused control; move focus to a visible one.
-compact.addEventListener('change', () => {
-  const menuFocused = document.activeElement === menu;
-  const navFocused = nav.contains(document.activeElement);
-  showMenu(false);
-  if (compact.matches && navFocused) menu.focus();
-  if (!compact.matches && menuFocused) nav.querySelector('a').focus();
-});
-showMenu(false);
-
-// Only the actual demo page has this form. All other pages stop after setting
-// up the menu. Form IDs in HTML and selectors here need to match.
 const form = document.getElementById('estimate-form');
 if (form) {
   const fields = document.getElementById('estimate-fields');

@@ -1,6 +1,6 @@
 /*
  * JUNIPER & GRAVEL / STANDALONE CONCEPT
- * Theme, navigation, outdoor imagery, and project brief UI. The 680px nav query is paired with site.js.
+ * Theme, navigation, outdoor imagery, and project brief UI. The 680px nav query is paired with data-menu-breakpoint in landscaping HTML.
  * This stylesheet does not change the main Flourish Web Studio site.
  */
 /* Theme tokens: edit colors or layout limits here before editing individual rules. */

@@ -1,39 +1,6 @@
-/* Standalone concept menu. Keep this breakpoint paired with style.css.
- * HTML provides all links by default; JS enhances the small-screen menu.
- * Use aria-expanded for button state and hidden to keep collapsed links
- * out of keyboard navigation as well as out of sight. */
+/* Local-only demo form. Shared navigation lives in ../../navigation.js. */
 'use strict';
 
-const menu = document.querySelector('.menu');
-const nav = document.getElementById('primary-nav');
-const narrow = matchMedia('(max-width: 680px)');
-
-function showMenu(expanded) {
-  menu.hidden = !narrow.matches;
-  const open = expanded && narrow.matches;
-  menu.setAttribute('aria-expanded', String(open));
-  nav.hidden = narrow.matches && !open;
-}
-menu.addEventListener('click', () => showMenu(menu.getAttribute('aria-expanded') !== 'true'));
-// Escape closes the menu and returns focus to the button that opened it.
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
-    showMenu(false);
-    menu.focus();
-  }
-});
-// A breakpoint change can hide the focused control; move focus to a visible one.
-narrow.addEventListener('change', () => {
-  const navFocused = nav.contains(document.activeElement);
-  const menuFocused = document.activeElement === menu;
-  showMenu(false);
-  if (navFocused && narrow.matches) menu.focus();
-  if (menuFocused && !narrow.matches) nav.querySelector('a').focus();
-});
-showMenu(false);
-
-// Only the actual demo page has this form. All other pages stop after setting
-// up the menu. Form IDs in HTML and selectors here need to match.
 const form = document.getElementById('project-form');
 if (form) {
   const get = id => document.getElementById(id);

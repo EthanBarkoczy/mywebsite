@@ -449,3 +449,33 @@ test('future update preference can change or be removed without replacing other 
         assert.equal(new URL(other.open.href).pathname,email);
     }
 });
+
+test('studio and concept menus share one disclosure handler and preserve no-script links',()=>{
+    const families=[
+        ['',760,['index.html','examples.html','services.html','contact.html']],
+        ['examples/hedge/',810,['index.html','about.html','bullion.html','faq.html','visit.html','booking.html','owner.html']],
+        ['examples/roofing/',740,['index.html','about.html','services.html','estimate.html']],
+        ['examples/landscaping/',680,['index.html','about.html','services.html','consultation.html']]
+    ];
+    for(const [dir,breakpoint,pages] of families) for(const page of pages){
+        const markup=read(dir+page);
+        const button=markup.match(/<button[^>]*data-menu-breakpoint="(\d+)"[^>]*>/)?.[0];
+        assert.ok(button,dir+page);
+        assert.ok(button.includes('data-menu-breakpoint="'+breakpoint+'"'));
+        assert.match(button,/\bhidden\b/);
+        const navId=button.match(/aria-controls="([^"]+)"/)?.[1];
+        assert.ok(navId);
+        const nav=markup.match(new RegExp('<nav[^>]*id="'+navId+'"[^>]*>'))?.[0];
+        assert.ok(nav);
+        assert.doesNotMatch(nav,/\bhidden\b/);
+        assert.equal((markup.match(new RegExp('src="'+(dir?'\\.\\.\\/\\.\\.\\/':'')+'navigation\\.js"','g'))||[]).length,1);
+        assert.doesNotMatch(markup,/src="menu\.js"/);
+    }
+    const js=read('navigation.js');
+    assert.match(js,/compact\.addEventListener\('change', syncMenu\)/);
+    assert.match(js,/window\.addEventListener\('pageshow', syncMenu\)/);
+    assert.match(js,/document\.addEventListener\('focusin'/);
+    assert.match(js,/document\.addEventListener\('pointerdown'/);
+    assert.doesNotMatch(read('examples/roofing/roofing.js'),/matchMedia|showMenu/);
+    assert.doesNotMatch(read('examples/landscaping/site.js'),/matchMedia|showMenu/);
+});

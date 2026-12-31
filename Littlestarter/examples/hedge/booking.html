@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><!-- Hedge Company concept. Standalone styles: hedge.css; matching menu script: menu.js.
+<head><!-- Hedge Company concept. Standalone styles: hedge.css; shared menu script: ../../navigation.js.
      The public-facing pages are an unofficial concept. Keep the source attribution and appointment-only wording. -->
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Request an appointment | Hedge Company Concept</title><link rel="stylesheet" href="hedge.css"><link rel="stylesheet" href="appointments.css"></head>
 <body data-page="booking">
@@ -12,7 +12,7 @@
 <header class="mast">
 <div class="wrap navwrap">
 <a class="wordmark" href="index.html" aria-label="Hedge Company home"><span class="seal" aria-hidden="true">H</span><span><strong>Hedge Company</strong><small>International Coin</small></span></a>
-<button class="menu" type="button" hidden aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
+<button class="menu" data-menu-breakpoint="810" type="button" hidden aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
 <nav id="navigation" aria-label="Main"><a href="index.html">Home</a><a href="bullion.html">Bullion</a><a href="about.html">About Us</a><a href="faq.html">FAQs</a><a href="visit.html" class="navvisit">Plan a visit</a><a href="owner.html">Owner dashboard</a></nav>
 </div>
 </header>
@@ -47,6 +47,6 @@
 <section class="demo-reset panel" aria-labelledby="reset-title" hidden id="demo-reset"><h2 id="reset-title">Try again from the beginning</h2><p>Reset restores the two fictional appointments and clears every demo request, note and blocked time saved in this browser. No other site data is affected.</p><button class="plain" type="button" id="reset-demo">Reset appointment demo</button><p class="notice" id="reset-status" role="status" aria-atomic="true"></p></section>
 </main>
 <footer class="sitefooter"><div class="wrap">Unofficial concept by <a href="../../examples.html">Flourish Web Studio</a>. <a href="https://internationalcoin.com/contact/">Official Hedge Company contact page</a>.</div></footer>
-<script src="menu.js" defer></script>
+<script src="../../navigation.js" defer></script>
 <script src="appointments.js" defer></script>
 </body></html>

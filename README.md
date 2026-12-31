@@ -24,7 +24,7 @@ On Windows, if `python` is not recognized, try `py -m http.server 8000 --bind 12
 | `Littlestarter/portfolio.html` | Old bookmark compatibility only; redirects to Examples |
 | `Littlestarter/style.css` | Shared colors, navbar, hero gradients, contact and service layout, footer |
 | `Littlestarter/examples.css` | Card layout, image cropping, gallery columns, and Examples section |
-| `Littlestarter/navigation.js` | When the menu shows, what opens/closes it, and where keyboard focus goes |
+| `Littlestarter/navigation.js` | Shared menu visibility and keyboard focus for the studio and all concept pages |
 | `Littlestarter/images/` | Flourish Web Studio artwork; `grand-valley.webp` is the landscape hero, `flourish-wordmark.webp` the navbar wordmark and `flourish-mark.webp` the favicon |
 | `Littlestarter/examples/hedge/` | Unofficial Hedge redesign: Home, Bullion, About, FAQ, Visit, and booking/owner demo |
 | `Littlestarter/examples/roofing/` | Fictional Red Rim Roofing: Home, Services, About, and estimate demo |
@@ -86,8 +86,8 @@ The landscape is shared by the Flourish Web Studio Home, Services, and Contact h
 For Flourish Web Studio, change the link list in **Home, Examples, Services, and Contact**. Each page marks only its own link with `aria-current="page"`. The Menu button's `aria-controls="primary-nav"` points to `<nav id="primary-nav">`. The button starts hidden and the links start visible, so navigation still works without JavaScript. On a small screen, the script shows the button, toggles the nav's `hidden` attribute and updates `aria-expanded`. Escape closes it and returns focus to the button.
 
 - **Spacing:** start with `--nav-padding-y` and `--nav-hit-area` near the top of `style.css`. The navbar can look slim without shrinking the link targets below the current 44px.
-- **Breakpoint:** Flourish Web Studio's small menu switches at **640px** in both `style.css` and `navigation.js`. Change those together. There is also a separate hero-art query at 640px; change that only if the picture should switch at the same new width.
-- **Concept navbars:** Hedge pairs `hedge.css` and `menu.js` at **810px**; Red Rim pairs `roofing.css` and `roofing.js` at **740px**; Juniper & Gravel pairs `style.css` and `site.js` at **680px**. Each lives inside its own concept folder.
+- **Breakpoint:** Flourish Web Studio's small menu switches at **760px** in `style.css` and the Menu button’s `data-menu-breakpoint="760"` on each studio page. Change those together. The hero-art query is separate; change it only when the picture should switch.
+- **Concept navbars:** Hedge's `hedge.css` uses **810px**; Red Rim's `roofing.css` uses **740px**; Juniper & Gravel's `style.css` uses **680px**. Each concept's HTML Menu button has the matching `data-menu-breakpoint` value and `aria-controls` points at that page's nav ID. Concept pages load the common `../../navigation.js`; each keeps its own CSS. No JavaScript is needed to access the links. Keep the wrapper around brand, toggle and nav, and keep the toggle initially hidden. `roofing.js` and `site.js` now only enhance their demo forms.
 
 | Selector you’ll see | What it means in this site |
 | --- | --- |

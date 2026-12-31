@@ -536,8 +536,8 @@ footer a {
 
 
 /* 5 | MOBILE LAYOUT
- * 760px is also in navigation.js and the landscape query below. If you change
- * the navbar breakpoint, update CSS and JS together. Change the hero query only
+ * 760px is also data-menu-breakpoint in the four studio HTML pages and in the landscape query below. If you change
+ * the navbar breakpoint, update CSS and HTML together. Change the hero query only
  * if you want its crop to switch at the same new width.
  * The nav goes to a new full-width row; JS controls whether that row is shown. */
 @media (max-width: 760px) {
