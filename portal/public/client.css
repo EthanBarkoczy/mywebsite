@@ -166,3 +166,13 @@ textarea { min-height: 6rem; resize: vertical; }
 .care-report .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 .care-report h3 { margin-top: 1rem; }
 .care-report .button { margin-top: .55rem; }
+
+/* Keep the exact text available for copying during an uncertain submission.
+   A read-only check and deliberate retry are visually distinct from intake. */
+.support-recovery { border-inline-start: 4px solid #946d24; }
+.support-recovery > label { margin-block: .8rem; }
+.support-recovery :is(input,textarea)[readonly] { background: var(--paper); }
+.support-recovery-details { display: grid; gap: .35rem; margin-block: 1rem; }
+.support-recovery-details dt { color: var(--muted); font-size: .82rem; }
+.support-recovery-details dd { margin: 0; overflow-wrap: anywhere; }
+.support-recovery form { margin-top: .9rem; }

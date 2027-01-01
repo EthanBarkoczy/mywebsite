@@ -479,13 +479,26 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
             page:null, requestedBy:null,status:"open",source:"portal",from:user.email
           }),created:true};
         }
-        const category = option(body.category ?? "question", ["content","broken","question"]);
-        const page = website(body.page);
-        const requestedBy = date(body.requestedBy,"Requested date");
-        return { ticket:await put("tickets",{
-          clientId:user.clientId, subject:str(body.subject,160,"Subject"), body:str(body.body,6000,"Details"),
-          category, page, requestedBy, status:"open", source:"portal", from:user.email
-        }) };
+        const fields = {
+          subject:str(body.subject,160,"Subject"), body:str(body.body,6000,"Details"),
+          category:option(body.category ?? "question", ["content","broken","question"]),
+          page:website(body.page), requestedBy:date(body.requestedBy,"Requested date")
+        };
+        // An optional per-tab reference makes an uncertain response safe to
+        // retry. The dispatcher holds the storage transaction, and references
+        // are scoped to the authenticated client, not supplied client IDs.
+        const requestReference = body.requestReference === undefined ? "" : str(body.requestReference,128,"Request reference");
+        if (requestReference) {
+          const existing=(await list("tickets",user.clientId)).find(t=>t.source==="portal" && !t.careReportId && t.requestReference===requestReference);
+          if (existing) {
+            if (!Object.keys(fields).every(key=>existing[key]===fields[key]))
+              fail(409,"This request reference already has different saved details. Review your requests before sending a separate one.");
+            return {ticket:existing,created:false};
+          }
+        }
+        return {ticket:await put("tickets",{
+          clientId:user.clientId,...fields,...(requestReference?{requestReference}:{}),status:"open",source:"portal",from:user.email
+        }),created:true};
       }
       case "sendReview":
       case "publishChange":

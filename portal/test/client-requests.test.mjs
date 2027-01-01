@@ -206,3 +206,27 @@ test('monthly care summary links stay scoped and questions have no implicit send
   assert.doesNotMatch(view.innerHTML,/data-care-question|Updated &lt;hours&gt;|Original &lt;question&gt;/);
   assert.ok(calls.every(x=>!x));
 });
+
+test('ordinary support recovery retains the original request without exposing private or arbitrary content',async()=>{
+  const view={addEventListener(){},setAttribute(){},querySelector(){}},generic={addEventListener(){}};
+  const location={hash:'#requests',replace(path){assert.fail(path);}};
+  const fixture={tickets:[{id:'old',subject:'Existing conversation',body:'Existing text',status:'open'}]};
+  const sandbox={URL,location,window:{addEventListener(){}},document:{
+    querySelector(sel){return sel==='#view'?view:generic;},querySelectorAll(){return [];},
+  },async fetch(path){return {ok:true,status:200,async json(){return path==='/api/me'?{user:{role:'client',name:'Fixture'}}:fixture;}};}};
+  await runInNewContext(app,sandbox);
+  assert.match(view.innerHTML,/data-support-request="true"/);
+  runInNewContext(`supportDraft={reference:'fixture-ref',payload:{category:'content',subject:'Update <hours>',
+    body:'Original <details>',page:'https://example.test/hours',requestedBy:'2027-02-01'}};render()`,sandbox);
+  assert.match(view.innerHTML,/Check your previous request/);
+  assert.match(view.innerHTML,/Update &lt;hours&gt;[\s\S]*Original &lt;details&gt;/);
+  assert.match(view.innerHTML,/Check for saved request[\s\S]*Retry unchanged request/);
+  assert.doesNotMatch(view.innerHTML,/fixture-ref|Submit request|Original <details>/);
+  assert.match(view.innerHTML,/Existing conversation/);
+  assert.equal(runInNewContext('supportSaved(supportDraft)',sandbox),null);
+  runInNewContext(`data.tickets.push({id:'found',requestReference:'fixture-ref',subject:'Update <hours>',
+    body:'Original <details>',category:'content',page:'https://example.test/hours',requestedBy:'2027-02-01'});`,sandbox);
+  assert.equal(runInNewContext('supportSaved(supportDraft).id',sandbox),'found');
+  runInNewContext("data.tickets.at(-1).body='Different details'",sandbox);
+  assert.equal(runInNewContext('supportSaved(supportDraft)',sandbox),null);
+});

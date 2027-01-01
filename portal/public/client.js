@@ -20,6 +20,23 @@ const reviewRecoveries = new Map();
 // Per-report unsent question references stay in this tab only. Reuse after an
 // uncertain response to recover the original ticket rather than duplicate it.
 const careQuestionDrafts = new Map();
+// The ordinary support form retains one exact attempted payload in this tab.
+// It is never placed in browser storage or resent without a deliberate click.
+let supportDraft = null;
+const supportCategories={content:'Change website content',broken:'Report something broken',question:'Ask a question'};
+const supportRoute=()=>location.hash==='#requests';
+function supportSaved(draft) {
+  if (!draft) return null;
+  const item=data.tickets.find(t=>t.requestReference===draft.reference);
+  if (!item) return null;
+  const original=draft.payload;
+  // Server normalizes public URLs and trims form text. Match the complete
+  // submitted content, not merely the subject or the same reference.
+  if (item.subject!==original.subject || item.body!==original.body ||
+      item.category!==original.category || (item.page||'')!==(publicWebsite(original.page)||'') ||
+      (item.requestedBy||'')!==(original.requestedBy||'')) return null;
+  return item;
+}
 
 // Only server-returned, escaped text goes into the templates. Links are separately checked.
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
@@ -280,6 +297,21 @@ function rescheduleRequest() {
     '<label>Proposed date, time, and time zone<textarea name="body" required maxlength="1500" rows="3" placeholder="Example: Jan 5 after 2 p.m. Mountain, or Jan 6 before noon"></textarea></label>' +
     '<div><button class="button primary" type="submit">Send time-change request</button></div></form></section>';
 }
+function supportRecoveryPanel(draft) {
+  const original=draft.payload;
+  return '<section class="card support-recovery" aria-labelledby="support-recovery-heading"><p class="eyebrow">Request recovery</p>' +
+    '<h2 id="support-recovery-heading" tabindex="-1">Check your previous request</h2>' +
+    '<p class="card-intro">The portal could not confirm whether your request was saved. Your original details are kept in this tab only. Check for the saved request first, or retry the unchanged request without creating a duplicate.</p>' +
+    '<dl class="support-recovery-details"><div><dt>Type</dt><dd>'+escape(supportCategories[original.category])+'</dd></div>' +
+    (original.page?'<div><dt>Page</dt><dd>'+escape(original.page)+'</dd></div>':'')+
+    (original.requestedBy?'<div><dt>Requested date</dt><dd>'+escape(date(original.requestedBy))+'</dd></div>':'')+'</dl>' +
+    '<label>Original subject<input readonly value="'+escape(original.subject)+'"></label>' +
+    '<label>Original details<textarea readonly rows="4">'+escape(original.body)+'</textarea></label>' +
+    '<p class="field-note">Keep this tab open until you have checked the result. If you close or reload it, check your existing requests before sending again.</p>' +
+    '<form class="inline" data-action="newTicket" data-support-request="true" data-support-recovery="true">' +
+    '<button class="button primary" type="button" data-check-support>Check for saved request</button>' +
+    '<button class="button" type="submit">Retry unchanged request</button></form></section>';
+}
 function requests() {
   if (location.hash.startsWith('#requests/reschedule/')) return rescheduleRequest();
   // Match against the requests already allowed by the server, never fetch
@@ -292,13 +324,13 @@ function requests() {
       : pageTitle('Request unavailable', 'This request isn’t available in your workspace.') + back;
   }
   return pageTitle('Support requests', 'Send a question or request a change to your website.') +
-    '<div class="two-columns"><section class="card"><h2>Start a request</h2><p class="card-intro">Tell us what you need and where it applies.</p>' +
-    '<form class="stack" data-action="newTicket"><label>What do you need?<select name="category">' +
+    '<div class="two-columns">' + (supportDraft ? supportRecoveryPanel(supportDraft) : '<section class="card"><h2>Start a request</h2><p class="card-intro">Tell us what you need and where it applies.</p>' +
+    '<form class="stack" data-action="newTicket" data-support-request="true"><label>What do you need?<select name="category">' +
     '<option value="content">Change website content</option><option value="broken">Report something broken</option><option value="question">Ask a question</option></select></label>' +
     '<label>Page URL (optional)<input name="page" type="url" maxlength="500" placeholder="https://"></label>' +
     '<label>Requested date (optional)<input name="requestedBy" type="date"></label><label>Subject<input name="subject" required maxlength="160" placeholder="Example: Update my business hours"></label>' +
     '<label>Details<textarea name="body" required maxlength="6000" rows="5" placeholder="What can we help with?"></textarea></label>' +
-    '<div><button class="button primary" type="submit">Submit request</button></div></form></section>' +
+    '<div><button class="button primary" type="submit">Submit request</button></div></form></section>') +
     '<section class="card"><h2>Your requests</h2><p class="card-intro">Choose a request to see its conversation and what happens next.</p>' +
     (data.tickets.length ? '<ul class="rows">' + newest(data.tickets).map(item => requestRow(item)).join('') + '</ul>' :
       empty('Your support conversations will appear here.')) + '</section></div>';
@@ -439,6 +471,38 @@ async function start() {
   }
 }
 view.addEventListener('click', async (event) => {
+  const checkSupport=event.target.closest('[data-check-support]');
+  if (checkSupport) {
+    const draft=supportDraft;
+    if (!draft || pending || !supportRoute()) return;
+    pending=true;
+    checkSupport.disabled=true;
+    try {
+      if (!await refresh()) return;
+      const saved=supportSaved(draft);
+      if (saved) {
+        supportDraft=null;
+        if (supportRoute()) {
+          history.pushState(null,'',ticketLink(saved));
+          render(true);
+          showNotice('Your original request was found. Nothing was submitted again.');
+        }
+      } else if (supportRoute()) {
+        render(true);
+        view.querySelector('#support-recovery-heading')?.focus();
+        const conflict=data.tickets.some(t=>t.requestReference===draft.reference);
+        showNotice(conflict ? 'This reference belongs to a request with different details. Check your conversations before sending a separate request.' :
+          'No matching saved request was found. Retry the unchanged request to save it safely.',conflict);
+      }
+    } catch {
+      showNotice('Could not check your requests. Your original details are still here.',true);
+    } finally {
+      pending=false;
+      checkSupport.disabled=false;
+    }
+    return;
+  }
+
   const recoveryButton = event.target.closest('[data-refresh-review], [data-use-feedback], [data-dismiss-recovery]');
   if (recoveryButton) {
     const ticket = activeRequest();
@@ -519,7 +583,13 @@ view.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (pending) return;
   const action = form.dataset.action;
-  const payload = Object.fromEntries([...new FormData(form)].map(([key, val]) => [key, String(val).trim()]));
+  const isSupport=action==='newTicket' && Boolean(form.dataset.supportRequest);
+  const retrySupport=isSupport && Boolean(form.dataset.supportRecovery);
+  let payload = Object.fromEntries([...new FormData(form)].map(([key, val]) => [key, String(val).trim()]));
+  if (retrySupport) {
+    if (!supportDraft) return showNotice('Check your requests before sending again.',true);
+    payload={...supportDraft.payload};
+  }
   const button = event.submitter || form.querySelector('button[type="submit"]');
   if (action === 'decideReview') {
     if (!event.submitter || !['approved','changes'].includes(button.value)) {
@@ -567,25 +637,44 @@ view.addEventListener('submit', async (event) => {
     payload.careReportId=report.id;
     payload.careQuestionId=draft.id;
   }
+  if (isSupport) {
+    if (!retrySupport) supportDraft={reference:crypto.randomUUID(),payload:{...payload}};
+    payload.requestReference=supportDraft.reference;
+  }
   if (form.dataset.id) payload.id = form.dataset.id;
   showNotice('');
   pending = true;
   button.disabled = true;
   let saved = false;
+  let acceptedSupportTicket;
   try {
     const result = await request('/api/action', { action, ...payload });
     if (!result) return;
     saved = true;
     if (form.dataset.careQuestion) careQuestionDrafts.delete(payload.careReportId);
+    if (isSupport) {
+      supportDraft=null;
+      // The accepted response already proves the exact ticket exists; retain
+      // it locally so an unsuccessful refresh cannot invite another send.
+      if (result.ticket?.id) {
+        data.tickets=[result.ticket,...data.tickets.filter(t=>t.id!==result.ticket.id)];
+        acceptedSupportTicket=result.ticket;
+      }
+    }
     if (action === 'decideReview') reviewRecoveries.delete(payload.id);
     // Clear the form only once the server accepts the action, even if the refresh fails.
     form.reset();
     await refresh();
-    if (action === 'newTicket' && result.ticket?.id && (current() === 'requests' || (form.dataset.careQuestion && selectedCareReport()?.id===payload.careReportId)))
+    if (isSupport && acceptedSupportTicket && supportRoute()) history.pushState(null,'',ticketLink(acceptedSupportTicket));
+    if (action === 'newTicket' && !isSupport && result.ticket?.id && (current() === 'requests' || (form.dataset.careQuestion && selectedCareReport()?.id===payload.careReportId)))
       history.pushState(null, '', ticketLink(result.ticket));
-    render(true);
-    showNotice(form.dataset.careQuestion ? (result.created===false ? 'Opened your existing care question. Nothing was duplicated.' : 'Your care question was submitted.') : form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
+    if (!isSupport || supportRoute() || (result.ticket && location.hash===ticketLink(result.ticket))) render(true);
+    showNotice(isSupport ? (result.created===false ? 'Opened your original request. Nothing was duplicated.' : 'Your support request was submitted.') : form.dataset.careQuestion ? (result.created===false ? 'Opened your existing care question. Nothing was duplicated.' : 'Your care question was submitted.') : form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
   } catch (err) {
+    if (saved && acceptedSupportTicket && supportRoute()) {
+      history.pushState(null,'',ticketLink(acceptedSupportTicket));
+      render(true);
+    }
     // A stale version or uncertain response needs a read-only check, not a
     // blind resend. Explicitly separate old feedback from the new decision.
     const uncertain = err instanceof SyntaxError || err instanceof TypeError || err.status >= 500;
@@ -596,6 +685,20 @@ view.addEventListener('submit', async (event) => {
         view.querySelector('#review-recovery-heading')?.focus();
       }
       return;
+    }
+    if (isSupport && !saved) {
+      // A definite validation rejection of the initial submission is safe
+      // to edit. Once a response was uncertain, keep the reference and
+      // original content even if a later attempt is rate-limited or fails.
+      if (uncertain || retrySupport || err.status===409) {
+        if (supportRoute()) {
+          render(true);
+          view.querySelector('#support-recovery-heading')?.focus();
+          showNotice(err.status===409 ? err.message : 'The portal could not confirm this request. Check for the saved request or retry the unchanged details.',true);
+        }
+        return;
+      }
+      supportDraft=null;
     }
     if (form.dataset.careQuestion && !saved) {
       if (!uncertain) {

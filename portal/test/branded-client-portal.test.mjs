@@ -268,6 +268,26 @@ test("first-client rehearsal across protected workspace and branded client porta
     assert.equal((await c("/api/data",null,first.cookie)).data.careReports[0].summary,revised.data.report.summary);
     assert.equal(messages.length,1);
 
+    // A standard support submission uses a per-client reference. Lost
+    // responses and simultaneous retries return the same original ticket.
+    const support={action:"newTicket",requestReference:"ordinary-fixture-ref",subject:"Update summer hours",
+      body:"Please use the posted summer schedule.",category:"content",page:"https://example.test/hours",requestedBy:"2027-02-01"};
+    const supportPair=await Promise.all([c("/api/action",support,first.cookie),c("/api/action",support,first.cookie)]);
+    assert.deepEqual(supportPair.map(r=>r.status),[200,200]);
+    const original=supportPair[0].data.ticket;
+    assert.equal(supportPair[1].data.ticket.id,original.id);
+    assert.deepEqual(supportPair.map(r=>r.data.created).sort(),[false,true]);
+    for(const changed of [{body:"Different body"},{subject:"Different subject"},{category:"broken"},
+      {page:"https://example.test/contact"},{requestedBy:"2027-02-02"}]){
+      assert.equal((await c("/api/action",{...support,...changed},first.cookie)).status,409);
+    }
+    const sameRefOther=await c("/api/action",{...support,body:"A different client's independent request"},second.cookie);
+    assert.equal(sameRefOther.status,200);
+    assert.notEqual(sameRefOther.data.ticket.id,original.id);
+    assert.equal((await c("/api/data",null,first.cookie)).data.tickets.filter(t=>t.requestReference===support.requestReference).length,1);
+    assert.equal((await c("/api/data",null,second.cookie)).data.tickets.some(t=>t.id===original.id),false);
+    assert.equal(messages.length,1);
+
     // A valid signature isn't proof that the amount and invoice match.
     const paidAt=Math.floor(Date.now()/1000);
     const payment={

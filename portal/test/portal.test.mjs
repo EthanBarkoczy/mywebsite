@@ -110,7 +110,15 @@ for (const backend of ["SQLite","Postgres"]) test(backend + " end-to-end workflo
     assert.equal((await action(p,client.cookie,"saveTask",{})).status,403);
     assert.equal((await action(p,o,"saveTask",{clientId:c.id,title:"Apply homepage copy",due:"2026-12-14",status:"doing"})).status,200);
     assert.deepEqual((await data(p,client.cookie)).body.tasks,[]);
-    const t=(await action(p,client.cookie,"newTicket",{subject:"Homepage edits",body:"Please update our hours."})).body.ticket;
+    const ordinarySupport={subject:"Homepage edits",body:"Please update our hours.",category:"content",
+      page:"https://example.test/",requestedBy:"2027-02-01",requestReference:"sample-support-ref"};
+    const t=(await action(p,client.cookie,"newTicket",ordinarySupport)).body.ticket;
+    const repeated=await action(p,client.cookie,"newTicket",ordinarySupport);
+    assert.equal(repeated.body.ticket.id,t.id);
+    assert.equal(repeated.body.created,false);
+    assert.equal((await action(p,client.cookie,"newTicket",{...ordinarySupport,body:"Different details"})).status,409);
+    assert.equal((await data(p,client.cookie)).body.tickets.filter(ticket=>ticket.requestReference==="sample-support-ref").length,1);
+    assert.equal((await data(p,second)).body.tickets.some(ticket=>ticket.id===t.id),false);
     assert.equal((await action(p,client.cookie,"taskFromTicket",{id:t.id,title:"Not allowed"})).status,403);
     const fromTicket=await action(p,o,"taskFromTicket",{id:t.id,title:"Update posted hours",due:"2026-12-10",clientId:c2Id});
     assert.equal(fromTicket.body.created,true);
