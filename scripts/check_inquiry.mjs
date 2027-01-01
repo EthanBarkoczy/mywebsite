@@ -479,3 +479,45 @@ test('studio and concept menus share one disclosure handler and preserve no-scri
     assert.doesNotMatch(read('examples/roofing/roofing.js'),/matchMedia|showMenu/);
     assert.doesNotMatch(read('examples/landscaping/site.js'),/matchMedia|showMenu/);
 });
+
+test('customer goal links translate known concept request flows into an editable inquiry',()=>{
+    const html=read('examples.html');
+    const goals=html.match(/<section id="customer-goals"[\s\S]*?<\/section>/)?.[0];
+    assert.ok(goals);
+    assert.match(goals,/doesn’t have to be in one of these industries/);
+    assert.match(goals,/None of the demos sends a real request/);
+    assert.ok(read('index.html').includes('examples.html#customer-goals'));
+    for(const [slug,label,aspect,demo] of [
+        ['hedge','Hedge Company','Appointment booking','booking.html'],
+        ['roofing','Red Rim Roofing','Estimate request','estimate.html'],
+        ['landscaping','Juniper & Gravel','Consultation planner','consultation.html']
+    ]){
+        assert.ok(goals.includes('examples/'+slug+'/'+demo));
+        assert.ok(goals.includes('contact.html?example='+slug+'&amp;feature=customer-request#project-inquiry'));
+        const x=setup('?example='+slug+'&feature=customer-request&name=ignored');
+        assert.equal(x.form.elements.service.value,'unsure');
+        assert.equal(x.form.elements.exampleChoice.value,slug);
+        assert.equal(x.form.elements.exampleAspect.value,'interaction');
+        x.details.value='Example: I run a business in a different industry.';
+        x.submit();
+        assert.ok(x.text.value.includes('Flourish example I liked: '+label));
+        assert.ok(x.text.value.includes('What stood out: '+aspect));
+        assert.doesNotMatch(x.text.value,/ignored|Business:|Name:|Target timing:/);
+        x.form.elements.exampleAspect.value='style';
+        x.form.handlers.input();
+        assert.equal(x.draft.hidden,true);
+        x.submit();
+        assert.match(x.text.value,/What stood out: Visual style and layout/);
+        x.form.elements.exampleChoice.value='';
+        x.form.handlers.input();
+        x.submit();
+        assert.doesNotMatch(x.text.value,/Flourish example I liked:|What stood out:/);
+    }
+    for(const query of ['?feature=customer-request','?example=__proto__&feature=customer-request','?example=roofing&feature=other']){
+        const x=setup(query);
+        assert.equal(x.form.elements.exampleAspect.value,'');
+        x.details.value='Sample business.';
+        x.submit();
+        assert.doesNotMatch(x.text.value,/What stood out:/);
+    }
+});

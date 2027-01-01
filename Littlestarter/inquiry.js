@@ -121,6 +121,12 @@
         form.elements.exampleChoice.value = exampleSlug;
     }
     updateExample();
+    // The goal links are explicit choices from the gallery. Only a fixed
+    // feature token and a known example can preselect its request flow.
+    // Arbitrary query text and other demo details never enter the draft.
+    if (selectedExample() && query.get('feature') === 'customer-request') {
+        form.elements.exampleAspect.value = 'interaction';
+    }
     const mailto = directEmail.getAttribute('href');
     draftRecipient.value = directEmail.textContent.trim();
     const clean = (value, max) => value.trim().slice(0, max).toWellFormed();
