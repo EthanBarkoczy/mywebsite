@@ -609,7 +609,22 @@ export async function makePortalHandler(env = process.env, fetcher = fetch, {poo
       }
       case "requestAppointment": {
         clientUser(user);
-        return { appointment:(await put("appointments",{clientId:user.clientId,title:str(body.title,160,"Appointment"),preferred:str(body.preferred,180,"Preferred date and time"),notes:str(body.notes,2000,"Notes",false),status:"requested"})) };
+        const fields={title:str(body.title,160,"Appointment"),
+          preferred:str(body.preferred,180,"Preferred date and time"),notes:str(body.notes,2000,"Notes",false)};
+        // Like support intake, a client-scoped reference recovers an existing
+        // appointment request even if the owner confirmed or declined it.
+        // Retrying never changes its current time, status or joining details.
+        const appointmentReference=body.appointmentReference===undefined ? "" : str(body.appointmentReference,128,"Appointment reference");
+        if (appointmentReference) {
+          const existing=(await list("appointments",user.clientId)).find(a=>a.appointmentReference===appointmentReference);
+          if (existing) {
+            if (!Object.keys(fields).every(key=>existing[key]===fields[key]))
+              fail(409,"This appointment reference already has different saved details. Check your meetings before sending another request.");
+            return {appointment:existing,created:false};
+          }
+        }
+        return {appointment:await put("appointments",{clientId:user.clientId,...fields,
+          ...(appointmentReference?{appointmentReference}:{}),status:"requested"}),created:true};
       }
       case "rescheduleAppointment":
       case "appointmentStatus": {

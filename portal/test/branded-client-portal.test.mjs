@@ -288,6 +288,32 @@ test("first-client rehearsal across protected workspace and branded client porta
     assert.equal((await c("/api/data",null,second.cookie)).data.tickets.some(t=>t.id===original.id),false);
     assert.equal(messages.length,1);
 
+    // Scoped meeting-request references survive concurrent retries and
+    // preserve the owner-confirmed schedule, even after a lost response.
+    const meeting={action:"requestAppointment",appointmentReference:"fictional-meeting-ref",
+      title:"Website planning call",preferred:"Next Monday morning Mountain",notes:"Review service photos"};
+    const meetingPair=await Promise.all([c("/api/action",meeting,first.cookie),c("/api/action",meeting,first.cookie)]);
+    assert.deepEqual(meetingPair.map(r=>r.status),[200,200]);
+    const originalMeeting=meetingPair[0].data.appointment;
+    assert.equal(meetingPair[1].data.appointment.id,originalMeeting.id);
+    assert.deepEqual(meetingPair.map(r=>r.data.created).sort(),[false,true]);
+    assert.equal(originalMeeting.status,"requested");
+    for(const changed of [{title:"Different topic"},{preferred:"Different time"},{notes:"Different notes"}])
+      assert.equal((await c("/api/action",{...meeting,...changed},first.cookie)).status,409);
+    const otherMeeting=await c("/api/action",{...meeting,notes:"Other client's meeting"},second.cookie);
+    assert.equal(otherMeeting.status,200);
+    assert.notEqual(otherMeeting.data.appointment.id,originalMeeting.id);
+    const futureDay=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+    const confirmed=await action("appointmentStatus",{id:originalMeeting.id,status:"confirmed",meetingDate:futureDay,meetingTime:"14:30",meetingDetails:"Fictional joining instructions"});
+    assert.equal(confirmed.status,200);
+    const afterConfirmation=await c("/api/action",meeting,first.cookie);
+    assert.equal(afterConfirmation.data.created,false);
+    assert.equal(afterConfirmation.data.appointment.status,"confirmed");
+    assert.equal(afterConfirmation.data.appointment.meetingTime,"14:30");
+    assert.equal((await c("/api/data",null,first.cookie)).data.appointments.filter(a=>a.appointmentReference===meeting.appointmentReference).length,1);
+    assert.equal((await c("/api/data",null,second.cookie)).data.appointments.some(a=>a.id===originalMeeting.id),false);
+    assert.equal(messages.length,1);
+
     // A valid signature isn't proof that the amount and invoice match.
     const paidAt=Math.floor(Date.now()/1000);
     const payment={

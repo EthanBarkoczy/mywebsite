@@ -230,3 +230,31 @@ test('ordinary support recovery retains the original request without exposing pr
   runInNewContext("data.tickets.at(-1).body='Different details'",sandbox);
   assert.equal(runInNewContext('supportSaved(supportDraft)',sandbox),null);
 });
+
+test('appointment recovery and exact meeting links respect the current scoped record',async()=>{
+  const view={addEventListener(){},setAttribute(){},querySelector(){}},generic={addEventListener(){}};
+  const location={hash:'#appointments',replace(path){assert.fail(path);}};
+  const record={id:'one/meeting',appointmentReference:'fixture-ref',title:'Sample <review>',preferred:'Friday at noon',notes:'Original <note>',status:'requested'};
+  const fixture={appointments:[record,{id:'other',title:'Other meeting',preferred:'Tuesday',status:'requested'}]};
+  const sandbox={URL,location,window:{addEventListener(){}},document:{
+    querySelector(sel){return sel==='#view'?view:generic;},querySelectorAll(){return [];},
+  },async fetch(path){return {ok:true,status:200,async json(){return path==='/api/me'?{user:{role:'client',name:'Fixture'}}:fixture;}};}};
+  await runInNewContext(app,sandbox);
+  assert.match(view.innerHTML,/href="#appointments\/one%2Fmeeting"/);
+  assert.match(view.innerHTML,/This is not booked yet/);
+  runInNewContext(`appointmentDraft={reference:'fixture-ref',payload:{title:'Sample <review>',preferred:'Friday at noon',notes:'Original <note>'}};render()`,sandbox);
+  assert.match(view.innerHTML,/Check your meeting request/);
+  assert.match(view.innerHTML,/Original &lt;note&gt;/);
+  assert.match(view.innerHTML,/Check for saved appointment request[\s\S]*Retry unchanged appointment request/);
+  assert.doesNotMatch(view.innerHTML,/fixture-ref|<button[^>]*>Request appointment<\/button>|Original <note>/);
+  assert.equal(runInNewContext('appointmentSaved(appointmentDraft).id',sandbox),record.id);
+  record.status='confirmed';record.meetingDate='2027-02-01';record.meetingTime='14:30';record.meetingDetails='Join the call';
+  assert.equal(runInNewContext('appointmentSaved(appointmentDraft).status',sandbox),'confirmed');
+  location.hash='#appointments/one%2Fmeeting';runInNewContext('render()',sandbox);
+  assert.match(view.innerHTML,/<h1>Sample &lt;review&gt;<\/h1>/);
+  assert.match(view.innerHTML,/Confirmed:.*2:30 p.m. Mountain Time[\s\S]*Join the call/);
+  assert.doesNotMatch(view.innerHTML,/Other meeting|Retry unchanged appointment request/);
+  location.hash='#appointments/not-visible';runInNewContext('render()',sandbox);
+  assert.match(view.innerHTML,/Meeting unavailable/);
+  assert.doesNotMatch(view.innerHTML,/Other meeting|Join the call|data-action=/);
+});

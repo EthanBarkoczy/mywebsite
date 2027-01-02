@@ -142,7 +142,14 @@ for (const backend of ["SQLite","Postgres"]) test(backend + " end-to-end workflo
     assert.equal(workspace.tickets.find(x=>x.id===t.id).status,"open");
     assert.deepEqual(workspace.messages.filter(x=>x.ticketId===t.id).map(m=>m.body),["Thanks","Happy to help"]);
     assert.equal((await data(p,second)).body.tickets.length,0);
-    const a=(await action(p,client.cookie,"requestAppointment",{title:"Check-in",preferred:"Tuesday, 2 pm Mountain",notes:"Content review"})).body.appointment;
+    const appointmentRequest={title:"Check-in",preferred:"Tuesday, 2 pm Mountain",notes:"Content review",appointmentReference:"sample-meeting-ref"};
+    const a=(await action(p,client.cookie,"requestAppointment",appointmentRequest)).body.appointment;
+    const retryAppointment=await action(p,client.cookie,"requestAppointment",appointmentRequest);
+    assert.equal(retryAppointment.body.appointment.id,a.id);
+    assert.equal(retryAppointment.body.created,false);
+    assert.equal((await action(p,client.cookie,"requestAppointment",{...appointmentRequest,notes:"Other details"})).status,409);
+    assert.equal((await data(p,client.cookie)).body.appointments.filter(meeting=>meeting.appointmentReference==="sample-meeting-ref").length,1);
+    assert.equal((await data(p,second)).body.appointments.some(meeting=>meeting.id===a.id),false);
     assert.equal((await action(p,o,"appointmentStatus",{id:a.id,status:"confirmed"})).status,400);
     const confirmMeeting={id:a.id,status:"confirmed",meetingDate:"2099-12-18",meetingTime:"15:15",meetingDetails:"Flourish will call the number we agreed on."};
     assert.equal((await action(p,o,"appointmentStatus",{...confirmMeeting,meetingTime:"27:10"})).status,400);

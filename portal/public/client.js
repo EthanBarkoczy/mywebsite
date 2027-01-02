@@ -23,8 +23,17 @@ const careQuestionDrafts = new Map();
 // The ordinary support form retains one exact attempted payload in this tab.
 // It is never placed in browser storage or resent without a deliberate click.
 let supportDraft = null;
+let appointmentDraft = null; // Separate tab-only recovery for new meeting requests.
 const supportCategories={content:'Change website content',broken:'Report something broken',question:'Ask a question'};
 const supportRoute=()=>location.hash==='#requests';
+const appointmentRoute=()=>location.hash==='#appointments';
+function appointmentSaved(draft) {
+  if (!draft) return null;
+  // Only match this client's exact original request, not its mutable status.
+  return data.appointments.find(item=>item.appointmentReference===draft.reference &&
+    item.title===draft.payload.title && item.preferred===draft.payload.preferred &&
+    (item.notes||'')===(draft.payload.notes||'')) || null;
+}
 function supportSaved(draft) {
   if (!draft) return null;
   const item=data.tickets.find(t=>t.requestReference===draft.reference);
@@ -80,6 +89,9 @@ function requestRow(item, attention = false) {
 function pageTitle(title, summary) {
   return '<header class="page-title"><h1>' + title + '</h1><p>' + summary + '</p></header>';
 }
+function appointmentLink(item) {
+  return '#appointments/' + encodeURIComponent(item.id);
+}
 function rescheduleLink(item) {
   return '#requests/reschedule/' + encodeURIComponent(item.id);
 }
@@ -89,15 +101,16 @@ function confirmedSlot(item) {
   const time = hasTime ? (hour % 12 || 12) + ':' + String(minute).padStart(2,'0') + (hour < 12 ? ' a.m.' : ' p.m.') : '';
   return hasTime ? date(item.meetingDate) + ' at ' + time + ' Mountain Time' : '';
 }
-function appointmentRow(item) {
+function appointmentRow(item,detail=false) {
   const slot = confirmedSlot(item);
   const summary = item.status === 'requested'
     ? 'Requested: ' + (item.preferred || 'Flexible timing').replace(/[.!?]+$/, '') + '. This is not booked yet.'
     : item.status === 'confirmed' ? (slot ? (item.rescheduledAt ? 'Updated confirmed time: ' : 'Confirmed: ') + slot
       : 'The studio has not posted an exact time. Please check with Flourish before joining.')
     : item.status === 'canceled' ? 'This meeting will not take place.' : 'Flourish could not confirm this request.';
-  return '<li><div class="row-head"><span class="row-heading">' + escape(item.title) +
-    '</span>' + pill(item.status) + '</div><p class="meta">' + escape(summary) + '</p>' +
+  const title=detail ? '<span class="row-heading">Current status</span>' :
+    '<a class="text-link" href="'+escape(appointmentLink(item))+'">'+escape(item.title)+'</a>';
+  return '<li><div class="row-head">'+title+pill(item.status)+'</div><p class="meta">' + escape(summary) + '</p>' +
     (item.status==='confirmed' && item.meetingDetails ? '<p><strong>How to join:</strong> ' + escape(item.meetingDetails) + '</p>' : '') +
     (item.status==='confirmed' ? '<p><a class="text-link" href="' + escape(rescheduleLink(item)) + '">Ask Flourish to change this meeting</a></p>' : '') +
     (item.notes ? '<p class="muted">Your notes: ' + escape(item.notes) + '</p>' : '') + '</li>';
@@ -335,18 +348,41 @@ function requests() {
     (data.tickets.length ? '<ul class="rows">' + newest(data.tickets).map(item => requestRow(item)).join('') + '</ul>' :
       empty('Your support conversations will appear here.')) + '</section></div>';
 }
+function appointmentRecoveryPanel(draft) {
+  const original=draft.payload;
+  return '<section class="card support-recovery" aria-labelledby="appointment-recovery-heading"><p class="eyebrow">Appointment recovery</p>' +
+    '<h2 id="appointment-recovery-heading" tabindex="-1">Check your meeting request</h2>' +
+    '<p class="card-intro">The portal could not confirm whether your request was saved. This is not a booking. Check for the saved request first, or retry the unchanged request without duplicating it.</p>' +
+    '<label>Original topic<input readonly value="'+escape(original.title)+'"></label>' +
+    '<label>Original preferred time<textarea readonly rows="2">'+escape(original.preferred)+'</textarea></label>' +
+    (original.notes?'<label>Original notes<textarea readonly rows="3">'+escape(original.notes)+'</textarea></label>':'') +
+    '<p class="field-note">These details are kept in this tab only. If you close or reload it, check your appointments before sending another request.</p>' +
+    '<form class="inline" data-action="requestAppointment" data-appointment-recovery="true">' +
+    '<button class="button primary" type="button" data-check-appointment>Check for saved appointment request</button>' +
+    '<button class="button" type="submit">Retry unchanged appointment request</button></form></section>';
+}
 function appointments() {
-  const request = '<section class="card"><h2>Request a meeting</h2><p class="card-intro">This is a request, not a booking. Check here for confirmation from Flourish.</p>' +
+  // An exact link only matches a record already authorized by the server.
+  if (location.hash.startsWith('#appointments/')) {
+    const item=data.appointments.find(a=>appointmentLink(a)===location.hash);
+    const back='<p class="request-back"><a class="text-link" href="#appointments">Back to all appointments</a></p>';
+    return item ? pageTitle(escape(item.title),'See the latest meeting status and instructions.')+back+
+      '<section class="card" aria-label="Appointment details"><ul class="rows">'+appointmentRow(item,true)+'</ul></section>' :
+      pageTitle('Meeting unavailable','This appointment isn’t available in your workspace.')+back;
+  }
+  const request = appointmentDraft ? appointmentRecoveryPanel(appointmentDraft) :
+    '<section class="card"><h2>Request a meeting</h2><p class="card-intro">This is a request, not a booking. Check here for confirmation from Flourish.</p>' +
     '<form class="stack" data-action="requestAppointment"><label>What would you like to discuss?<input name="title" required maxlength="160" placeholder="Example: Plans for my new services page"></label>' +
-    '<label>Preferred date, time, and time zone<input name="preferred" required maxlength="180" placeholder="Example: Dec 17, 2–4 p.m. Mountain"></label>' +
+    '<label>Preferred date, time, and time zone<input name="preferred" required maxlength="180" placeholder="Example: Jan 12, 2–4 p.m. Mountain"></label>' +
     '<label>Notes (optional)<textarea name="notes" maxlength="2000" rows="4" placeholder="Share another time that works or what you’d like to cover."></textarea></label>' +
     '<div><button class="button primary" type="submit">Request appointment</button></div></form></section>';
   const list = '<section class="card"><h2>Your appointments</h2><p class="card-intro">See what’s confirmed, when to join, and what’s still waiting for a reply.</p>' +
-    (data.appointments.length ? '<ul class="rows">' + newest(data.appointments).map(appointmentRow).join('') + '</ul>' :
+    (data.appointments.length ? '<ul class="rows">' + newest(data.appointments).map(item=>appointmentRow(item)).join('') + '</ul>' :
       empty('No appointments requested yet.')) + '</section>';
-  // On phones, show existing meeting details before the form if there are any.
+  // Show current meetings before the normal form; keep an unresolved
+  // submission at the top so the client can recover it on a phone.
   return pageTitle('Appointments', 'Ask for a time to talk through work on your site.') +
-    '<div class="two-columns">' + (data.appointments.length ? list + request : request + list) + '</div>';
+    '<div class="two-columns">' + (data.appointments.length && !appointmentDraft ? list + request : request + list) + '</div>';
 }
 // Show the payment action only for issued, unpaid invoices with a Stripe-hosted URL.
 function invoicePaymentUrl(item, kind) {
@@ -463,7 +499,7 @@ async function start() {
       return;
     }
     await refresh();
-    render(location.hash.startsWith('#requests/') || location.hash.startsWith('#care/'));
+    render(location.hash.startsWith('#requests/') || location.hash.startsWith('#care/') || location.hash.startsWith('#appointments/'));
   } catch {
     loadingError = true;
     view.innerHTML = empty('Your workspace could not be loaded.') + '<p><button class="button" type="button" id="try-again">Try again</button></p>';
@@ -471,6 +507,39 @@ async function start() {
   }
 }
 view.addEventListener('click', async (event) => {
+  const checkAppointment=event.target.closest('[data-check-appointment]');
+  if (checkAppointment) {
+    const draft=appointmentDraft;
+    if (!draft || pending || !appointmentRoute()) return;
+    pending=true;
+    checkAppointment.disabled=true;
+    try {
+      if (!await refresh()) return;
+      const saved=appointmentSaved(draft);
+      if (saved) {
+        appointmentDraft=null;
+        if (appointmentRoute()) {
+          history.pushState(null,'',appointmentLink(saved));
+          render(true);
+          showNotice('Your original meeting request was found. Nothing was submitted again.');
+        }
+      } else if (appointmentRoute()) {
+        render(true);
+        view.querySelector('#appointment-recovery-heading')?.focus();
+        const conflict=data.appointments.some(item=>item.appointmentReference===draft.reference);
+        showNotice(conflict ? 'This reference belongs to a meeting with different details. Check your appointments before sending a separate request.' :
+          'No matching meeting request was found. Retry the unchanged request to save it safely.',conflict);
+      }
+    } catch {
+      showNotice('Could not check your appointments. Your original details are still here.',true);
+    } finally {
+      pending=false;
+      checkAppointment.disabled=false;
+    }
+    return;
+  }
+
+
   const checkSupport=event.target.closest('[data-check-support]');
   if (checkSupport) {
     const draft=supportDraft;
@@ -585,10 +654,16 @@ view.addEventListener('submit', async (event) => {
   const action = form.dataset.action;
   const isSupport=action==='newTicket' && Boolean(form.dataset.supportRequest);
   const retrySupport=isSupport && Boolean(form.dataset.supportRecovery);
+  const isAppointment=action==='requestAppointment';
+  const retryAppointment=isAppointment && Boolean(form.dataset.appointmentRecovery);
   let payload = Object.fromEntries([...new FormData(form)].map(([key, val]) => [key, String(val).trim()]));
   if (retrySupport) {
     if (!supportDraft) return showNotice('Check your requests before sending again.',true);
     payload={...supportDraft.payload};
+  }
+  if (retryAppointment) {
+    if (!appointmentDraft) return showNotice('Check your appointments before sending again.',true);
+    payload={...appointmentDraft.payload};
   }
   const button = event.submitter || form.querySelector('button[type="submit"]');
   if (action === 'decideReview') {
@@ -641,12 +716,17 @@ view.addEventListener('submit', async (event) => {
     if (!retrySupport) supportDraft={reference:crypto.randomUUID(),payload:{...payload}};
     payload.requestReference=supportDraft.reference;
   }
+  if (isAppointment) {
+    if (!retryAppointment) appointmentDraft={reference:crypto.randomUUID(),payload:{...payload}};
+    payload.appointmentReference=appointmentDraft.reference;
+  }
   if (form.dataset.id) payload.id = form.dataset.id;
   showNotice('');
   pending = true;
   button.disabled = true;
   let saved = false;
   let acceptedSupportTicket;
+  let acceptedAppointment;
   try {
     const result = await request('/api/action', { action, ...payload });
     if (!result) return;
@@ -661,18 +741,31 @@ view.addEventListener('submit', async (event) => {
         acceptedSupportTicket=result.ticket;
       }
     }
+    if (isAppointment) {
+      appointmentDraft=null;
+      if (result.appointment?.id) {
+        data.appointments=[result.appointment,...data.appointments.filter(a=>a.id!==result.appointment.id)];
+        acceptedAppointment=result.appointment;
+      }
+    }
     if (action === 'decideReview') reviewRecoveries.delete(payload.id);
     // Clear the form only once the server accepts the action, even if the refresh fails.
     form.reset();
     await refresh();
     if (isSupport && acceptedSupportTicket && supportRoute()) history.pushState(null,'',ticketLink(acceptedSupportTicket));
+    if (isAppointment && acceptedAppointment && appointmentRoute()) history.pushState(null,'',appointmentLink(acceptedAppointment));
     if (action === 'newTicket' && !isSupport && result.ticket?.id && (current() === 'requests' || (form.dataset.careQuestion && selectedCareReport()?.id===payload.careReportId)))
       history.pushState(null, '', ticketLink(result.ticket));
-    if (!isSupport || supportRoute() || (result.ticket && location.hash===ticketLink(result.ticket))) render(true);
-    showNotice(isSupport ? (result.created===false ? 'Opened your original request. Nothing was duplicated.' : 'Your support request was submitted.') : form.dataset.careQuestion ? (result.created===false ? 'Opened your existing care question. Nothing was duplicated.' : 'Your care question was submitted.') : form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
+    if (isSupport ? (supportRoute() || (result.ticket && location.hash===ticketLink(result.ticket))) :
+        isAppointment ? (appointmentRoute() || (result.appointment && location.hash===appointmentLink(result.appointment))) : true) render(true);
+    showNotice(isAppointment ? (result.created===false ? 'Opened your original meeting request. Nothing was duplicated.' : 'Appointment requested. It is not booked until Flourish confirms it.') : isSupport ? (result.created===false ? 'Opened your original request. Nothing was duplicated.' : 'Your support request was submitted.') : form.dataset.careQuestion ? (result.created===false ? 'Opened your existing care question. Nothing was duplicated.' : 'Your care question was submitted.') : form.dataset.reschedule ? 'Time-change request sent. Your meeting has not changed.' : { newTicket: 'Your support request was submitted.', decideReview: 'Your review decision was recorded.', reply: 'Your reply was sent.', requestAppointment: 'Appointment requested. Check here for confirmation.' }[action]);
   } catch (err) {
     if (saved && acceptedSupportTicket && supportRoute()) {
       history.pushState(null,'',ticketLink(acceptedSupportTicket));
+      render(true);
+    }
+    if (saved && acceptedAppointment && appointmentRoute()) {
+      history.pushState(null,'',appointmentLink(acceptedAppointment));
       render(true);
     }
     // A stale version or uncertain response needs a read-only check, not a
@@ -699,6 +792,17 @@ view.addEventListener('submit', async (event) => {
         return;
       }
       supportDraft=null;
+    }
+    if (isAppointment && !saved) {
+      if (uncertain || retryAppointment || err.status===409) {
+        if (appointmentRoute()) {
+          render(true);
+          view.querySelector('#appointment-recovery-heading')?.focus();
+          showNotice(err.status===409 ? err.message : 'The portal could not confirm this meeting request. Check for the saved request or retry the unchanged details.',true);
+        }
+        return;
+      }
+      appointmentDraft=null;
     }
     if (form.dataset.careQuestion && !saved) {
       if (!uncertain) {
